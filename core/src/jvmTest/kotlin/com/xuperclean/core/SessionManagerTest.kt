@@ -62,7 +62,7 @@ class SessionManagerTest {
         override suspend fun get(url: String, headers: Map<String, String>): HttpResult = fail("no GET esperado")
     }
 
-    private fun manager(engine: FakeEngine, now: LongArray, config: XuperConfig = XuperConfig(sn = "S")) =
+    private fun manager(engine: FakeEngine, now: LongArray, config: XuperConfig = XuperConfig(sn = "S").apply { portalKey = KEY }) =
         SessionManager(XuperPortalClient(config, engine), config, nowMs = { now[0] })
 
     @Test

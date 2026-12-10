@@ -25,15 +25,15 @@ class PortalProfileTest {
         val config = XuperConfig(sn = "x")
         PortalProfile(apkVer = "60000").applyTo(config)
         assertEquals("60000", config.apkVerHeader)
-        assertEquals("e7af1ed7de1ffddd7bd3fe37ebdffde9ef3fe1ae39edfeb8", config.portalKey)
+        assertEquals("e9c7f6e7cf5bfdddb57bfe1f6dfffc6dfdbf777e3adfae1b", config.portalKey)
     }
 
     @Test
     fun no_aplica_campos_vacios() {
         val config = XuperConfig(sn = "x")
         PortalProfile(apkVer = "  ", hosts = emptyList()).applyTo(config)
-        assertEquals("43404", config.apkVerHeader)
-        assertEquals(3, config.portalHosts.size)
+        assertEquals("60291", config.apkVerHeader)
+        assertEquals(1, config.portalHosts.size)
     }
 
     @Test
@@ -55,6 +55,24 @@ class PortalProfileTest {
     fun solo_cuenta_como_util_si_trae_algo() {
         assertFalse(PortalProfile(note = "x").updatesAnything())
         assertTrue(PortalProfile(apkVer = "1").updatesAnything())
+    }
+
+    @Test
+    fun aplica_el_bloque_del_portal_movil() {
+        val config = XuperConfig(sn = "x")
+        PortalProfile(
+            apkVer = "60291",
+            apkVersion = "60291",
+            appId = "com.msandroid.mobile",
+            spkgVer = "9",
+            sysVersion = "9",
+            hosts = listOf("eaeylu.bvsvfb8c.com"),
+        ).applyTo(config)
+        assertEquals("com.msandroid.mobile", config.appId)
+        assertEquals("9", config.spkgVer)
+        assertEquals("9", config.sysVersion)
+        assertEquals(listOf("eaeylu.bvsvfb8c.com"), config.portalHosts)
+        assertTrue(PortalProfile(appId = "x").updatesAnything())
     }
 
     @Test

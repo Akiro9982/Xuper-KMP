@@ -44,6 +44,7 @@ public class XuperPortalClient(
     private fun portalHeaders(portalCode: String? = null): Map<String, String> = buildMap {
         put("apk", config.appId)
         put("apkVer", config.apkVerHeader)
+        put("spkgVer", config.spkgVer)
         put("User-Agent", "okhttp/4.9.3")
         put("Content-Type", "application/json;charset=utf-8")
         put("Cache-Control", "no-store")
@@ -309,7 +310,7 @@ public class XuperPortalClient(
             put("openNum", 20)
             put("reserve1", config.reserve1)
             put("signdata", "")
-            put("snToken", "")
+            put("snToken", config.snToken)
             put("sn", config.sn)
         }
         val cuerpo = codec.encryptBody(bean, "")
@@ -339,7 +340,7 @@ public class XuperPortalClient(
             put("openNum", 20)
             put("reserve1", config.reserve1)
             put("signdata", "")
-            put("snToken", "")
+            put("snToken", config.snToken)
             put("sn", config.sn)
         }
         return codec.json.decodeFromJsonElement(ActiveData.serializer(), dataOf(post("/api/portalCore/v8/active", bean, "")))

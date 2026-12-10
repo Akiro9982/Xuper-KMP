@@ -7,16 +7,19 @@ package com.xuperclean.core
 public data class XuperConfig(
     /** Serial number del dispositivo: LA credencial (la fija la identidad registrada). */
     var sn: String,
+    // Token de registro del terminal (v3/snToken). Desde el portal 5.x v8/active lo exige:
+    // sin el la respuesta llega sin data y no hay sesion.
+    var snToken: String = "",
     /** Hosts del portal (rotan por DCS; el cliente prueba en orden). */
     var portalHosts: List<String> = listOf(
-        "eajmnp.hcgv1dt8.com",
-        "krdwvd.swcaw7qx.com",
+        "eaeylu.bvsvfb8c.com",
     ),
     /** build interno del APK en la cabecera apkVer (NO el versionCode). */
-    var apkVerHeader: String = "43404",
+    var apkVerHeader: String = "60291",
     /** Versión APK declarada en los bodies (la que usa el build aceptado). */
-    var apkVersion: String = "43665",
-    val appId: String = "com.android.msandroid",
+    var apkVersion: String = "60291",
+    /** appId de la app móvil 5.2.0 (`com.msandroid.mobile`); el perfil puede cambiarlo. */
+    var appId: String = "com.msandroid.mobile",
     val language: String = "es",
     /** Columna del live (getLiveData: todos los canales). */
     val liveColumnId: Long = 76182,
@@ -24,9 +27,10 @@ public data class XuperConfig(
     val liveTreeColumnId: Long = 76175,
     /** Columna raÃ­z VOD (necesaria en startPlayVOD de series). */
     val vodRootColumnId: Long = 87026,
-    var reserve1: String = "415a7a38593161756952496a4c774b665541477051513d3d",
+    var reserve1: String = "583442714b345572434a4d5769637461545a735936413d3d",
     var macAddr: String = "02:00:00:00:00:00",
-    var sysVersion: String = "2022-05-25 14:15:32_28_9_4.19.71+",
+    /** `sysVersion` del build móvil 5.2.0: el portal acepta el release de Android. */
+    var sysVersion: String = "9",
     val hardwareInfo: String = "Samsung",
     val model: String = "SM-S908N",
     val product: String = "b0qksx",
@@ -41,7 +45,7 @@ public data class XuperConfig(
 
     // ---- Identidad/sesión por terminal (sistema del cliente NetXus) ----
     /** Clave del build aceptado en hex crudo (24 bytes): no exige descargar APKs. */
-    var portalKey: String = "e7af1ed7de1ffddd7bd3fe37ebdffde9ef3fe1ae39edfeb8",
+    var portalKey: String = "e9c7f6e7cf5bfdddb57bfe1f6dfffc6dfdbf777e3adfae1b",
     /** Registro de terminal: otro host/app/clave del propio proveedor. */
     var registrationHost: String = "eaeylu.bvsvfb8c.com",
     var registrationKey: String = "e9c7f6e7cf5bfdddb57bfe1f6dfffc6dfdbf777e3adfae1b",
@@ -49,8 +53,8 @@ public data class XuperConfig(
     var registrationApkVersion: String = "60291",
     var registrationSpkgVer: String = "9",
     var registrationSysVersion: String = "9",
-    /** Cabecera `spkgVer` de las peticiones al portal. */
-    var spkgVer: String = "2022-05-25 14:15:32_28_9_4.19.71+",
+    /** Cabecera `spkgVer` de las peticiones al portal (build 5.2.0 → 9). */
+    var spkgVer: String = "9",
     /** `openNum` inicial del terminal (el cliente oficial arranca en 600). */
     var openNumInicial: Int = 600,
 

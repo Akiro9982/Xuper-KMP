@@ -34,9 +34,17 @@ public class NexusPortal(
     }
 
     /** Registra el terminal si hace falta. Devuelve la identidad con `sn`/`snToken`. */
-    public suspend fun ensureRegistered(): PortalIdentity = mutex.withLock {
+    public suspend fun ensureRegistered(): PortalIdentity = mutex.withLock { ensureRegisteredLocked() }
+
+    /** Igual que [ensureRegistered] pero sin tomar el mutex (para renovar la sesión). */
+    private suspend fun ensureRegisteredLocked(): PortalIdentity {
         val actual = identity ?: (store.load() ?: IdentityFactory.fresh()).also { identity = it }
-        if (actual.registered) return actual
+        if (actual.registered) {
+            // Identidad ya guardada: se replica en la config para active/sondeos.
+            config.sn = actual.sn
+            config.snToken = actual.snToken
+            return actual
+        }
 
         val sello = sello(actual)
         val respuestaToken = post(
@@ -78,6 +86,9 @@ public class NexusPortal(
             sn = sn, snToken = snToken, userId = userId, userToken = userToken,
             openNum = config.openNumInicial,
         )
+        // El SN y su token viven en la config: v8/active y los sondeos de build los exigen.
+        config.sn = sn
+        config.snToken = snToken
         identity = registrada
         store.save(registrada)
         return registrada
@@ -85,7 +96,7 @@ public class NexusPortal(
 
     /** Renueva la sesión: `openNum` debe crecer para obtener credenciales nuevas. */
     public suspend fun renewSession(): PortalIdentity = mutex.withLock {
-        val actual = ensureRegistered()
+        val actual = ensureRegisteredLocked()
         val siguiente = actual.copy(openNum = actual.openNum + 1)
 
         val cuerpo = buildString {
@@ -93,7 +104,7 @@ public class NexusPortal(
             append(",\"macAddr\":\"").append(actual.macAddr).append('"')
             append(",\"matadata\":\"\",\"openNum\":").append(siguiente.openNum)
             append(",\"reserve1\":\"").append(config.reserve1).append('"')
-            append(",\"signdata\":\"\",\"snToken\":\"\"")
+            append(",\"signdata\":\"\",\"snToken\":\"").append(actual.snToken).append('"')
             append(",\"loginType\":\"2\",\"appLanguage\":\"").append(config.language).append('"')
             append(",\"apkVersion\":\"").append(config.apkVersion).append('"')
             append(",\"sysVersion\":\"").append(config.sysVersion).append('"')
@@ -124,7 +135,7 @@ public class NexusPortal(
 
     private fun sello(id: PortalIdentity): String = buildString {
         append("{\"androidId\":\"").append(id.androidId).append('"')
-        append(",\"board\":\"SM8850\u2011AC\",\"brand\":\"Nubia\",\"cpuAbi\":\"").append(config.cpu).append('"')
+        append(",\"board\":\"SM8850-AC\",\"brand\":\"Nubia\",\"cpuAbi\":\"").append(config.cpu).append('"')
         append(",\"cpuId\":\"\",\"device\":\"").append(config.model).append('"')
         append(",\"diskInfo\":\"\",\"display\":\"Nubia-user 9.0.0 20171130.276299 release-keys\"")
         append(",\"etheMac\":\"02:00:00:00:00:00\"")
