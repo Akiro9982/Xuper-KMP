@@ -25,6 +25,57 @@ de preparar un release, lee `docs/actualizaciones.md` y esta guía.
   `version.properties`, no hay canal afectado.
 - No ejecutes `publish` manualmente ni subas assets a mano. Deja que el workflow
   verifique, firme, calcule el SHA-256 y publique.
+- No tomes el control del escritorio del usuario para probar la app. Las pruebas
+  con ventanas reales van en un escritorio oculto (ver «Pruebas que interactúan
+  con el escritorio»), salvo que el usuario pida explícitamente que controles el
+  equipo.
+
+## Pruebas que interactúan con el escritorio
+
+El equipo del usuario está en uso. **Toda** prueba que necesite una ventana real
+(Compose, AWT, `SwingPanel`, HWND de mpv, estilos Win32, pantalla completa,
+capturas, foco o ratón) se ejecuta en un **escritorio de Windows propio y oculto**,
+no en el escritorio visible:
+
+- El lanzador crea el escritorio con `CreateDesktop` y arranca el proceso hijo con
+  `STARTUPINFO.lpDesktop` (ver `desktop/src/main/kotlin/com/xuperclean/desktop/tools/DesktopProbeLauncher.kt`).
+  Así la ventana es real y el motor de vídeo funciona, pero no aparece en pantalla,
+  no roba el foco y no cambia la resolución ni la barra de tareas.
+- El hijo escribe su informe en un archivo (`--report=...`) y el lanzador lo lee:
+  los handles de consola no se heredan de forma fiable. Al terminar, el lanzador
+  cierra el escritorio con `CloseDesktop` y devuelve el código de salida del hijo.
+
+Comandos disponibles:
+
+```bash
+./gradlew :desktop:test              # lógica pura, sin abrir ventanas
+./gradlew :desktop:fullscreenProbe   # ventana Compose real + mpv embebido, en escritorio oculto
+./gradlew :desktop:fullscreenProbe -Plegacy  # reproduce el fallo corregido: debe fallar
+```
+
+Sin permiso explícito del usuario, no hagas nada de esto en el escritorio visible:
+
+- abrir ventanas o ponerlas a pantalla completa;
+- mover el ratón o enviar teclado (`Robot`, `SendInput`, atajos globales);
+- robar el foco, minimizar o mover ventanas ajenas;
+- cambiar la resolución o el modo de pantalla;
+- instalar, desinstalar o ejecutar el MSI, ni tocar la app instalada;
+- matar procesos del usuario.
+
+Si el usuario pide **explícitamente** que controles el equipo (por ejemplo, «usa
+la app», «prueba tú mismo en mi pantalla»), puedes interactuar con el escritorio
+visible; aun así, confirma el alcance y evita pasos destructivos.
+
+Una sonda nueva se considera válida solo si imprime `RESULTADO: OK` y devuelve
+código 0. Su modo `legacy`/negativo debe fallar: si también pasa, la prueba no
+está midiendo el fallo.
+
+Compilar el paquete de escritorio no requiere controlar el escritorio:
+
+```bash
+./gradlew :desktop:createDistributable   # app-image con Xuper.exe y mpv
+./gradlew :desktop:packageMsi           # Xuper-<versión>.msi
+```
 
 ## Fuente de verdad
 

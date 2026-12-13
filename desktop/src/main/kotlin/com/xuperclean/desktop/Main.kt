@@ -1,11 +1,10 @@
 package com.xuperclean.desktop
 
-import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.WindowPosition
-import androidx.compose.ui.window.WindowState
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
 import com.xuperclean.desktop.ui.AppRoot
@@ -18,6 +17,9 @@ private val iconoVentana: Image? by lazy {
     object {}.javaClass.classLoader?.getResourceAsStream("icon.png")?.use(ImageIO::read)
 }
 
+/** Fondo de la ventana: el mismo negro del reproductor, nunca el gris/blanco de AWT. */
+private val fondoVentana = java.awt.Color(14, 14, 18)
+
 fun main() = application {
     val windowState = rememberWindowState(
         size = DpSize(1240.dp, 720.dp),
@@ -28,9 +30,11 @@ fun main() = application {
         title = "Xuper",
         state = windowState,
     ) {
-        LaunchedEffect(Unit) {
-            // evita el destello blanco antes del primer frame de Compose
-            window.background = java.awt.Color(14, 14, 18)
+        // Se aplica durante la composición (antes de que Compose muestre la ventana):
+        // el `LaunchedEffect` anterior llegaba tarde y se veía un destello claro al
+        // arrancar.
+        remember(window) {
+            window.background = fondoVentana
             window.minimumSize = java.awt.Dimension(640, 420)
             iconoVentana?.let { window.iconImage = it }
         }

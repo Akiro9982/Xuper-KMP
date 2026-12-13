@@ -247,6 +247,19 @@ HEVC, se puede usar sin cambiar el código.
 El uso es **personal**: se apoya en tu propia suscripción y no se redistribuyen enlaces, tokens
 ni listas de canales.
 
+### Pruebas de la interfaz de escritorio sin interrumpir el equipo
+
+La sonda de pantalla completa abre una ventana real en un **escritorio de Windows propio y
+oculto** (`CreateDesktop`): no aparece en pantalla, no roba el foco y no cambia la resolución.
+Comprueba el fondo de la superficie de vídeo y que entrar y salir de pantalla completa devuelve
+estilo, tamaño, posición y z-order originales, incluida una ventana maximizada:
+
+```bash
+./gradlew :desktop:test                      # lógica del estilo nativo, sin ventanas
+./gradlew :desktop:fullscreenProbe           # ventana Compose real con el vídeo embebido
+./gradlew :desktop:fullscreenProbe -Plegacy  # reproduce el comportamiento anterior (falla)
+```
+
 ---
 
 ## Estado del proyecto

@@ -228,27 +228,38 @@ fun PlayerScreen(
     var previousVolume by remember { mutableStateOf(100) }
     var videoCanvas by remember { mutableStateOf<java.awt.Canvas?>(null) }
     var fullscreen by remember { mutableStateOf(false) }
-    var placementAntes by remember { mutableStateOf(windowState.placement) }
 
     fun showControls() {
         lastActivity = System.nanoTime()
         controlsVisible = true
     }
-    fun toggleFullscreen() {
-        if (!fullscreen) {
-            placementAntes = windowState.placement
-            if (DesktopFullscreen.enter(window, videoCanvas)) {
-                fullscreen = true
-                // Compose es quien fija el tamaño final; el estilo nativo ya quitó
-                // la decoración, así que Fullscreen no vuelve a mostrar la barra.
-                windowState.placement = WindowPlacement.Fullscreen
-            }
-        } else {
+
+    /**
+     * La pantalla completa la lleva [DesktopFullscreen] y nadie más.
+     *
+     * Antes se combinaba con `windowState.placement = Fullscreen`, que en Windows
+     * termina en `GraphicsDevice.setFullScreenWindow` guardando el estilo y los
+     * límites que dejaba el parche nativo; al salir, AWT restauraba ese estado
+     * intermedio y la ventana quedaba sin bordes y a tamaño del monitor (la app
+     * «atrapada» en pantalla completa). Además Compose reescribe
+     * `windowState.placement` en cada `componentResized`, así que ambos caminos se
+     * peleaban. Aquí solo se cambia el estilo nativo.
+     */
+    fun toggleFullscreen(): Boolean {
+        fullscreen = if (fullscreen) {
             DesktopFullscreen.exit(window)
-            windowState.placement = placementAntes
-            fullscreen = false
+            false
+        } else {
+            DesktopFullscreen.enter(window)
         }
         showControls()
+        return fullscreen
+    }
+
+    /** Cierra el reproductor devolviendo antes la ventana a su estado normal. */
+    fun cerrar() {
+        if (fullscreen || DesktopFullscreen.isActiveFor(window)) toggleFullscreen()
+        onClose()
     }
 
     LaunchedEffect(payload) {
@@ -470,7 +481,7 @@ fun PlayerScreen(
                 // reintentando
             } else {
                 terminado = true
-                onClose()
+                cerrar()
             }
         }
         player.onError = {
@@ -515,8 +526,7 @@ fun PlayerScreen(
                 when (code) {
                     java.awt.event.KeyEvent.VK_SPACE -> mpv?.togglePause()
                     java.awt.event.KeyEvent.VK_F11 -> toggleFullscreen()
-                    java.awt.event.KeyEvent.VK_ESCAPE ->
-                        if (fullscreen) toggleFullscreen() else onClose()
+                    java.awt.event.KeyEvent.VK_ESCAPE -> cerrar()
                     java.awt.event.KeyEvent.VK_LEFT -> if (!isLive) mpv?.seekBy(-10)
                     java.awt.event.KeyEvent.VK_RIGHT -> if (!isLive) mpv?.seekBy(10)
                     java.awt.event.KeyEvent.VK_UP -> changeVolume(volumen + 5)
@@ -534,10 +544,24 @@ fun PlayerScreen(
         val manager = java.awt.KeyboardFocusManager.getCurrentKeyboardFocusManager()
         val dispatcher = java.awt.KeyEventDispatcher { onKey.value(it) }
         manager.addKeyEventDispatcher(dispatcher)
+        // En pantalla completa la ventana está por encima de todo: si el foco se va a
+        // otra aplicación, se suelta el «siempre visible» para que la barra de tareas
+        // y las demás ventanas sigan siendo utilizables.
+        val oyenteFoco = object : java.awt.event.WindowAdapter() {
+            override fun windowActivated(e: java.awt.event.WindowEvent?) {
+                DesktopFullscreen.setTopmost(window, true)
+            }
+
+            override fun windowDeactivated(e: java.awt.event.WindowEvent?) {
+                DesktopFullscreen.setTopmost(window, false)
+                showControls()
+            }
+        }
+        window.addWindowListener(oyenteFoco)
         onDispose {
             manager.removeKeyEventDispatcher(dispatcher)
+            window.removeWindowListener(oyenteFoco)
             DesktopFullscreen.release(window)
-            if (fullscreen) windowState.placement = placementAntes
             window.cursor = java.awt.Cursor.getDefaultCursor()
             videoCanvas?.cursor = java.awt.Cursor.getDefaultCursor()
         }
@@ -553,6 +577,24 @@ fun PlayerScreen(
                 showControls()
             }
             previousPoint = point
+            // Red de seguridad: si la ventana nativa se recrea o se minimiza con la
+            // reproducción en marcha, el estado nativo y el de Compose pueden
+            // desincronizarse. Se devuelve la ventana a su tamaño normal en vez de
+            // dejar la app atrapada en pantalla completa.
+            val minimizada = (window as? java.awt.Frame)
+                ?.let { (it.extendedState and java.awt.Frame.ICONIFIED) != 0 } == true
+            if (fullscreen && (!DesktopFullscreen.isActiveFor(window) || minimizada || !window.isShowing)) {
+                toggleFullscreen()
+            }
+            // Red de seguridad extra: la pantalla completa exclusiva de AWT
+            // (`GraphicsDevice.fullScreenWindow`) es la que deja el escritorio
+            // secuestrado. Aquí no se usa nunca, pero si AWT llegara a activarla por
+            // cualquier vía, se deshace.
+            if (windowState.placement == WindowPlacement.Fullscreen &&
+                !DesktopFullscreen.isActiveFor(window)
+            ) {
+                windowState.placement = WindowPlacement.Floating
+            }
             val ahora = System.nanoTime()
             // Si el usuario navega con TAB y deja de pulsar teclas, la barra vuelve
             // a ocultarse: el autoocultado no debe quedar anulado por el foco.
@@ -598,7 +640,7 @@ fun PlayerScreen(
                 .padding(horizontal = 8.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            IconButton(onClick = onClose) {
+            IconButton(onClick = { cerrar() }) {
                 Icon(
                     Icons.AutoMirrored.Filled.ArrowBack,
                     contentDescription = "Volver",

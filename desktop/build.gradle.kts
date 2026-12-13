@@ -49,6 +49,14 @@ dependencies {
 
     // HWND para embeber mpv
     implementation("net.java.dev.jna:jna-platform:5.17.0")
+
+    // Pruebas de la lógica de pantalla completa (sin ventana real)
+    testImplementation(kotlin("test"))
+    testImplementation("junit:junit:4.13.2")
+}
+
+tasks.test {
+    useJUnit()
 }
 
 /** Prueba aislada del reproductor mpv (ventana + stream real + seek). */
@@ -65,6 +73,24 @@ tasks.register<JavaExec>("printVodUrl") {
     description = "Imprime una URL VOD válida para pruebas manuales de mpv"
     mainClass.set("com.xuperclean.desktop.tools.PrintUrlKt")
     classpath = sourceSets["main"].runtimeClasspath
+}
+
+/**
+ * Prueba de pantalla completa en segundo plano: crea un escritorio de Windows
+ * oculto y ejecuta allí una ventana Compose real con la superficie de vídeo. No
+ * aparece nada en pantalla ni se roba el foco.
+ *
+ * `-Plegacy` reproduce el comportamiento antiguo para comprobar que la prueba
+ * detecta el fallo corregido.
+ */
+tasks.register<JavaExec>("fullscreenProbe") {
+    group = "verification"
+    description = "Comprueba la pantalla completa del reproductor en un escritorio oculto"
+    mainClass.set("com.xuperclean.desktop.tools.DesktopProbeLauncherKt")
+    classpath = sourceSets["main"].runtimeClasspath
+    jvmArgs("--enable-native-access=ALL-UNNAMED")
+    systemProperty("xuper.probe.classpath", sourceSets["main"].runtimeClasspath.asPath)
+    if (providers.gradleProperty("legacy").isPresent) args("--legacy")
 }
 
 tasks.register<JavaExec>("liveInfo") {
