@@ -511,3 +511,43 @@ castellano aunque la preferencia fuera latino. La app original no elige «la mej
   va **primero**, para que exista en cualquier contenido y desde cualquier entrada —antes, con
   subtítulos y audio, quedaba por debajo del pliegue y no se veía—. El aviso «Ajustando la
   imagen…» también abre los ajustes al tocarlo.
+
+---
+
+## Lote 7 — `startPlayVOD` de series después de buscar (2026-12-13)
+
+**Síntoma:** el home reproducía, pero una serie abierta desde el buscador fallaba con
+`/api/portalCore/v10/startPlayVOD: 栏目信息不存在` (`portal100002`).
+
+**Causa medida contra el portal real:** el árbol VOD cambió. `startPlayVOD` de series
+necesita una `columnId` que exista en el portal; el cliente enviaba `87026`, que ya no
+existe. El portal móvil actual publica:
+
+```text
+getColumnContents(-1)   -> raíz 77030
+getColumnContents(77030)-> Home/VOD 77041 (code masmobile_vod), Free 87030, ...
+```
+
+Con `77030`, `77041`, `87030` o `77250` el ticket responde `OK` (1 episodio, 4 variantes);
+con `87026` responde `portal100002`. El fallo no era de la búsqueda: era el mismo en
+cualquier serie, pero en el home predominan películas (`columnId = 0`).
+
+**Arreglo generalizado:**
+
+- `XuperPortalClient.vodColumnCandidates()` descubre las columnas del árbol vigente
+  (`columnRootSelector = -1` → raíz → hijos `vod`/`home`) y las cachea.
+- `playSeriesTicket()` prueba las candidatas y, ante `portal100002`, invalida la caché y
+  redescubre una vez. Los portales antiguos que no entienden `-1` caen a la columna del
+  perfil/config (`87026`).
+- `playTicket(asset, episode)` es la única ruta de reproducción de las tres apps: decide
+  película/serie y resuelve la columna. Se eliminaron los `columnId = 87026` fijos de las
+  pantallas de móvil, TV y escritorio.
+- `PortalProfile` ahora publica `liveColumnId`, `liveTreeColumnId`, `vodRootColumnId`,
+  `vodRootColumnIds`, `homeColumnCode` y `columnRootSelector`, y `XuperConfig` los aplica.
+  Una renumeración futura se corrige desde el perfil sin recompilar y sin dejar secciones
+  con valores viejos.
+
+**Verificación:** `IntegrationTest.ticket de serie desde busqueda con columna descubierta`
+contra el portal real (ticket con episodios y variantes) y `VodColumnResolutionTest`
+(descubrimiento, fallback al perfil y reintento) en verde; compilación de móvil, TV y
+escritorio en verde.

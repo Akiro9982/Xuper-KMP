@@ -128,6 +128,37 @@ class IntegrationTest {
         assertTrue(detail.simpleProgramList.isNotEmpty(), "serie sin episodios")
     }
 
+    /**
+     * Reproduce una serie **abierta desde el buscador**. Es el caso que fallaba con
+     * `portal100002` porque la columna VOD estaba fijada a `87026`; ahora `playTicket`
+     * descubre la columna vigente del propio portal.
+     */
+    @Test
+    fun `ticket de serie desde busqueda con columna descubierta`() = runTest {
+        val (config, account) = sesion()
+        val client = XuperPortalClient(config, http)
+
+        delay(2_000)
+        val serie = client.searchByName(account, "friends").searchItemList
+            .flatMap { it.itemList }
+            .map { it.toVodAsset() }
+            .firstOrNull { it.isSeries }
+        assertTrue(serie != null, "busqueda: sin series")
+
+        delay(2_000)
+        val detalle = client.itemData(account, serie!!.contentId, type = "0")
+        val episodio = detalle.simpleProgramList.firstOrNull()
+        assertTrue(episodio != null, "serie sin episodios")
+
+        delay(2_000)
+        val ticket = client.playTicket(account, serie, episodio)
+        assertTrue(ticket.episodeList.isNotEmpty(), "playTicket de serie sin episodios")
+        assertTrue(
+            ticket.episodeList.any { it.variants.isNotEmpty() },
+            "playTicket de serie sin variantes",
+        )
+    }
+
     @Test
     fun `error de portal produce excepcion tipada`() = runTest {
         val (config, account) = sesion()

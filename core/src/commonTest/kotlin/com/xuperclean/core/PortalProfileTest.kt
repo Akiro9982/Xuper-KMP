@@ -76,6 +76,34 @@ class PortalProfileTest {
     }
 
     @Test
+    fun aplica_columnas_del_portal_y_las_hereda() {
+        val config = XuperConfig(sn = "x")
+        PortalProfile(
+            vodRootColumnId = 77030,
+            vodRootColumnIds = listOf(77041, 87030),
+            liveColumnId = 77040,
+            liveTreeColumnId = 77030,
+            homeColumnCode = "masmobile_vod",
+            columnRootSelector = -1,
+        ).applyTo(config)
+
+        assertEquals(77030, config.vodRootColumnId)
+        assertEquals(listOf(77041L, 87030L), config.vodRootColumnIds)
+        assertEquals(77040, config.liveColumnId)
+        assertEquals(77030, config.liveTreeColumnId)
+        assertEquals("masmobile_vod", config.homeColumnCode)
+        assertEquals(-1, config.columnRootSelector)
+
+        val nuevo = PortalProfile(apkVer = "60801")
+        val mezcla = nuevo.mergedWith(
+            PortalProfile(vodRootColumnId = 77030, homeColumnCode = "masmobile_vod"),
+        )
+        assertEquals(77030, mezcla.vodRootColumnId)
+        assertEquals("masmobile_vod", mezcla.homeColumnCode)
+        assertTrue(PortalProfile(vodRootColumnId = 77030).updatesAnything())
+    }
+
+    @Test
     fun ida_y_vuelta_json() {
         val p = PortalProfile(apkVer = "1", hosts = listOf("a.com"))
         assertEquals(p, PortalProfile.parse(PortalProfile.encode(p)))

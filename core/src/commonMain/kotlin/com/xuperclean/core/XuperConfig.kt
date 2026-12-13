@@ -21,12 +21,20 @@ public data class XuperConfig(
     /** appId de la app móvil 5.2.0 (`com.msandroid.mobile`); el perfil puede cambiarlo. */
     var appId: String = "com.msandroid.mobile",
     val language: String = "es",
-    /** Columna del live (getLiveData: todos los canales). */
-    val liveColumnId: Long = 76182,
-    /** RaÃ­z del Ã¡rbol LIVE; sus hijos son las categorÃ­as (iptv-api.md Â§14). */
-    val liveTreeColumnId: Long = 76175,
-    /** Columna raÃ­z VOD (necesaria en startPlayVOD de series). */
-    val vodRootColumnId: Long = 87026,
+    /**
+     * Identificadores de columnas del portal. Son `var` y viajan en el perfil remoto:
+     * cuando el proveedor renumera el árbol (pasó con VOD: 87026 -> 77030) el perfil
+     * puede corregirlos sin recompilar y **todas** las pantallas usan el mismo valor.
+     */
+    var liveColumnId: Long = 76182,
+    var liveTreeColumnId: Long = 76175,
+    var vodRootColumnId: Long = 87026,
+    /** Columnas VOD candidatas adicionales, por si el portal publica varios nodos raíz. */
+    var vodRootColumnIds: List<Long> = emptyList(),
+    /** Código del home VOD (`getNextColumns`); el proveedor puede renombrarlo. */
+    var homeColumnCode: String = "masnew_featured",
+    /** Selector especial del árbol de columnas (`-1` = raíz del portal móvil). */
+    var columnRootSelector: Long = -1L,
     var reserve1: String = "583442714b345572434a4d5769637461545a735936413d3d",
     var macAddr: String = "02:00:00:00:00:00",
     /** `sysVersion` del build móvil 5.2.0: el portal acepta el release de Android. */

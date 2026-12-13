@@ -224,6 +224,27 @@ jobs:
       - name: Gradle
         uses: gradle/actions/setup-gradle@v4
 
+      - name: Incluir mpv en el instalador
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $mpv7z = Join-Path $env:RUNNER_TEMP "mpv-x86_64.7z"
+          $mpvOut = Join-Path $env:RUNNER_TEMP "mpv-x86_64"
+          $sevenZip = Join-Path $env:RUNNER_TEMP "7zr.exe"
+          Invoke-WebRequest -Uri "https://github.com/shinchiro/mpv-winbuild-cmake/releases/download/20261210/mpv-x86_64-20261210-git-afd386480c.7z" -OutFile $mpv7z
+          $hash = (Get-FileHash $mpv7z -Algorithm SHA256).Hash.ToLower()
+          if ($hash -ne "f91b579ecbbf620c7dcd4de100e5a79589fb5ea224e9d2e95c78c792d5eea63a") {
+            throw "SHA-256 de mpv inesperado: $hash"
+          }
+          Invoke-WebRequest -Uri "https://www.7-zip.org/a/7zr.exe" -OutFile $sevenZip
+          New-Item -ItemType Directory -Force $mpvOut | Out-Null
+          & $sevenZip x $mpv7z "-o$mpvOut" -y | Out-Null
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $destino = "desktop\resources\windows\mpv"
+          New-Item -ItemType Directory -Force $destino | Out-Null
+          Copy-Item (Join-Path $mpvOut "mpv.exe") $destino -Force
+          Copy-Item (Join-Path $mpvOut "d3dcompiler_43.dll") $destino -Force
+
       - name: Empaquetar MSI por usuario
         shell: pwsh
         run: |

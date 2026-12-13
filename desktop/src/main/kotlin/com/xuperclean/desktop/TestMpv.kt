@@ -35,7 +35,7 @@ fun main() {
         val home = repo.homeRows()
         val asset = home.recommendList.first { it.assetList.isNotEmpty() }.assetList.first()
         println("titulo: ${asset.name}")
-        val ticket = repo.startPlayVod(contentId = asset.contentId, type = asset.type ?: "1")
+        val ticket = repo.playTicket(asset = asset)
         val variant = ticket.episodeList.first().variants.first()
         val stream = repo.vodStream(variant, asset.name)
         stream?.url ?: error("sin stream")

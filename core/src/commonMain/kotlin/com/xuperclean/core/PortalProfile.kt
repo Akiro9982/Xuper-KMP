@@ -36,6 +36,17 @@ public data class PortalProfile(
     val registrationKey: String? = null,
     val registrationHost: String? = null,
     val hosts: List<String> = emptyList(),
+    /**
+     * Identificadores de columnas del portal. El proveedor los renumera sin avisar
+     * (el árbol VOD cambió de 87026 a 77030); publicarlos aquí evita que una sección
+     * siga con el valor viejo mientras otras ya usan el nuevo.
+     */
+    val liveColumnId: Long? = null,
+    val liveTreeColumnId: Long? = null,
+    val vodRootColumnId: Long? = null,
+    val vodRootColumnIds: List<Long> = emptyList(),
+    val homeColumnCode: String? = null,
+    val columnRootSelector: Long? = null,
     val note: String? = null,
 ) {
     public fun applyTo(config: XuperConfig) {
@@ -49,6 +60,14 @@ public data class PortalProfile(
         registrationKey?.takeIf { it.isNotBlank() }?.let { config.registrationKey = it }
         registrationHost?.takeIf { it.isNotBlank() }?.let { config.registrationHost = it }
         if (hosts.isNotEmpty()) config.portalHosts = hosts
+        liveColumnId?.takeIf { it > 0 }?.let { config.liveColumnId = it }
+        liveTreeColumnId?.takeIf { it > 0 }?.let { config.liveTreeColumnId = it }
+        vodRootColumnId?.takeIf { it > 0 }?.let { config.vodRootColumnId = it }
+        if (vodRootColumnIds.isNotEmpty()) {
+            config.vodRootColumnIds = vodRootColumnIds.filter { it > 0 }.distinct()
+        }
+        homeColumnCode?.takeIf { it.isNotBlank() }?.let { config.homeColumnCode = it }
+        columnRootSelector?.let { config.columnRootSelector = it }
     }
 
     /** Claves candidatas en orden de prioridad (la principal primero), sin duplicados. */
@@ -70,6 +89,12 @@ public data class PortalProfile(
         registrationKey = registrationKey ?: previous?.registrationKey,
         registrationHost = registrationHost ?: previous?.registrationHost,
         hosts = hosts.ifEmpty { previous?.hosts ?: emptyList() },
+        liveColumnId = liveColumnId ?: previous?.liveColumnId,
+        liveTreeColumnId = liveTreeColumnId ?: previous?.liveTreeColumnId,
+        vodRootColumnId = vodRootColumnId ?: previous?.vodRootColumnId,
+        vodRootColumnIds = (vodRootColumnIds + (previous?.vodRootColumnIds ?: emptyList())).distinct(),
+        homeColumnCode = homeColumnCode ?: previous?.homeColumnCode,
+        columnRootSelector = columnRootSelector ?: previous?.columnRootSelector,
         note = note ?: previous?.note,
     )
 
@@ -114,14 +139,19 @@ public fun PortalProfile.hostListOrNull(): List<String>? = hosts.takeIf { it.isN
 public fun PortalProfile.updatesAnything(): Boolean =
     apkVer != null || apkVersion != null || portalKey != null || portalKeys.isNotEmpty() ||
         reserve1 != null || registrationKey != null || registrationHost != null || hosts.isNotEmpty() ||
-        appId != null || spkgVer != null || sysVersion != null
+        appId != null || spkgVer != null || sysVersion != null ||
+        liveColumnId != null || liveTreeColumnId != null || vodRootColumnId != null ||
+        vodRootColumnIds.isNotEmpty() || homeColumnCode != null || columnRootSelector != null
 
 /** Vista del perfil para depuración. */
 public fun PortalProfile.describe(): String = buildString {
     apkVer?.let { append("build=").append(it).append(' ') }
     portalKey?.let { append("clave=").append(it.take(8)).append("… ") }
     reserve1?.let { append("reserve1=").append(it.take(6)).append("… ") }
-    if (hosts.isNotEmpty()) append("hosts=").append(hosts.size)
+    if (hosts.isNotEmpty()) append("hosts=").append(hosts.size).append(' ')
+    vodRootColumnId?.let { append("vod=").append(it).append(' ') }
+    if (vodRootColumnIds.isNotEmpty()) append("vodCandidatas=").append(vodRootColumnIds.size).append(' ')
+    homeColumnCode?.let { append("home=").append(it).append(' ') }
 }.trim().ifEmpty { "vacío" }
 
 internal fun JsonObject.str(key: String): String? =

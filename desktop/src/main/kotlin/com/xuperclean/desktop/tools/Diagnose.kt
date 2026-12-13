@@ -23,8 +23,6 @@ import okhttp3.Request
  * Uso: gradlew :desktop:diagnose
  */
 
-private const val VOD_ROOT = 87026L
-
 fun main() = runBlocking {
     seccion("A) PELÍCULA DESDE BÚSQUEDA") { pelicula("contra el huracan") }
     seccion("B) SERIE DESDE BÚSQUEDA") { serie("un show mas") }
@@ -81,18 +79,12 @@ private suspend fun serie(consulta: String) {
     malo.onSuccess { println("  [APP] ticket type=0 columnId=0 -> OK, ${it.episodeList.size} episodios") }
         .onFailure { println("  [APP] ticket type=0 columnId=0 -> FALLA: ${it.message}") }
 
-    // 2) path correcto: episodio + temporada + columnId raíz
+    // 2) path correcto: el core resuelve la columna VOD vigente y el episodio
     detalle.simpleProgramList.take(2).forEach { ep ->
         println("  [CORRECTO] ep n=${ep.seriesNumber} (${ep.contentId})")
         probarTicket(
             "  ",
-            XuperRepository.startPlayVod(
-                contentId = ep.contentId,
-                type = "0",
-                columnId = VOD_ROOT,
-                seriesContentId = temporada.contentId,
-                episodeNumbers = listOf(ep.seriesNumber ?: 1),
-            ),
+            XuperRepository.playTicket(asset = temporada.toVodAsset(), episode = ep),
             indent = "    ",
         )
     }

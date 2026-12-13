@@ -18,6 +18,7 @@ import com.xuperclean.core.model.ActiveData
 import com.xuperclean.core.model.AssetData
 import com.xuperclean.core.model.Channel
 import com.xuperclean.core.model.ColumnInfo
+import com.xuperclean.core.model.EpisodeInfo
 import com.xuperclean.core.model.MovieVariant
 import com.xuperclean.core.model.NextColumnsData
 import com.xuperclean.core.model.PlayTicket
@@ -235,6 +236,10 @@ object XuperRepository {
 
     suspend fun itemData(contentId: String, type: String) =
         sessionManager.withKickRetry { s -> client.itemData(s.account, contentId, type) }
+
+    /** Ticket de reproducción resuelto en el core (columna VOD vigente incluida). */
+    suspend fun playTicket(asset: VodAsset, episode: EpisodeInfo? = null): PlayTicket =
+        sessionManager.withKickRetry { s -> client.playTicket(s.account, asset, episode) }
 
     suspend fun startPlayVod(
         contentId: String,

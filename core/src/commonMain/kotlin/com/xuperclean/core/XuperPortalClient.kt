@@ -6,10 +6,12 @@ import com.xuperclean.core.model.AssetData
 import com.xuperclean.core.model.CdnEntry
 import com.xuperclean.core.model.Channel
 import com.xuperclean.core.model.ColumnContents
+import com.xuperclean.core.model.EpisodeInfo
 import com.xuperclean.core.model.NextColumnsData
 import com.xuperclean.core.model.PlayTicket
 import com.xuperclean.core.model.SearchData
 import com.xuperclean.core.model.SlbInfo
+import com.xuperclean.core.model.VodAsset
 import com.xuperclean.core.net.HttpEngine
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -37,6 +39,15 @@ public class XuperPortalClient(
     private val http: HttpEngine,
 ) {
     private val codec = PortalCodec(config)
+
+    /**
+     * Columnas válidas para `startPlayVOD` de series. Se descubren del árbol del portal
+     * (`getColumnContents(-1)`) y se cachean; si el portal las renumera, un
+     * `portal100002` invalida la caché y se vuelven a descubrir.
+     */
+    private val columnasVodMutex = Mutex()
+    private var columnasVodCache: List<Long>? = null
+    private var columnasVodCacheKey: String? = null
 
     /** Se invoca cuando la recuperación cambia valores de conexión, para persistirlos. */
     public var onProfileChanged: ((PortalProfile) -> Unit)? = null
@@ -401,11 +412,12 @@ public class XuperPortalClient(
 
     /**
      * POST /getNextColumns — filas del home VOD con contenido embebido.
-     * Bean real de la app: columnCode "masnew_featured", pageNum/pageSize, version (caché).
+     * Bean real de la app: columnCode del config (`masnew_featured` por defecto),
+     * pageNum/pageSize, version (caché).
      */
     public suspend fun nextColumns(
         session: ActiveData,
-        columnCode: String = "masnew_featured",
+        columnCode: String = config.homeColumnCode,
         pageNum: Int = 1,
         pageSize: Int = 10,
         version: String = "",
@@ -459,10 +471,152 @@ public class XuperPortalClient(
     }
 
     /**
-     * POST /v10/startPlayVOD — ticket de reproducción.
+     * Columnas que el portal acepta como `columnId` al pedir el ticket de una serie.
+     *
+     * El identificador **no es estable**: el portal móvil pasó de `87026` al árbol
+     * `77030` (`masmobile_vod` = `77041`). Por eso se descubre en el propio portal
+     * (`getColumnContents(-1)` → raíz; después sus hijos `*_vod`/Home) en lugar de
+     * fijarlo en el código de cada pantalla. Las candidatas del perfil/config se
+     * conservan como respaldo para portales antiguos que no exponen `-1`.
+     */
+    public suspend fun vodColumnCandidates(session: ActiveData): List<Long> =
+        columnasVodMutex.withLock {
+            val clave = listOf(
+                config.columnRootSelector,
+                config.vodRootColumnId,
+                config.vodRootColumnIds.joinToString(","),
+                config.portalHosts.firstOrNull().orEmpty(),
+                config.appId,
+            ).joinToString("|")
+            if (columnasVodCacheKey == clave) {
+                columnasVodCache?.let { return@withLock it }
+            }
+
+            val candidatas = LinkedHashSet<Long>()
+
+            // 1) Árbol vigente: selector especial de raíz del portal móvil.
+            val raices = runCatching {
+                columnContents(session, config.columnRootSelector)
+                    .childColumnList
+            }.getOrDefault(emptyList())
+            raices.forEach { raiz ->
+                candidatas += raiz.id
+                // 2) Hijos de la raíz: el nodo VOD/Home es el que usan las series.
+                runCatching {
+                    columnContents(session, raiz.id).childColumnList
+                }.getOrDefault(emptyList()).forEach { hijo ->
+                    val texto = listOfNotNull(hijo.code, hijo.name, hijo.alias)
+                        .joinToString(" ")
+                        .lowercase()
+                    if (texto.contains("vod") || texto.contains("home")) {
+                        candidatas += hijo.id
+                    }
+                }
+            }
+
+            // 3) Respaldo explícito: perfil/config (portales que no aceptan -1).
+            candidatas += config.vodRootColumnIds
+            candidatas += config.vodRootColumnId
+
+            val lista = candidatas.filter { it > 0 }.distinct()
+            columnasVodCache = lista
+            columnasVodCacheKey = clave
+            lista
+        }
+
+    /** Fuerza a redescubrir las columnas VOD (p. ej. tras `portal100002`). */
+    public suspend fun invalidateVodColumns() {
+        columnasVodMutex.withLock {
+            columnasVodCache = null
+            columnasVodCacheKey = null
+        }
+    }
+
+    /**
+     * Ticket de reproducción para un asset y, si es serie, un episodio concreto.
+     *
+     * Es la única ruta que deben usar las apps: decide película/serie igual en todas
+     * las pantallas y resuelve la columna VOD vigente. Evita que el home use una
+     * columna y el buscador otra (el fallo `portal100002`).
+     */
+    public suspend fun playTicket(
+        session: ActiveData,
+        asset: VodAsset,
+        episode: EpisodeInfo? = null,
+    ): PlayTicket {
+        if (asset.isSeries || episode != null) {
+            val elegido = episode
+                ?: itemData(session, asset.contentId, "0").simpleProgramList.firstOrNull()
+                ?: throw XuperException.Protocol("La serie no tiene episodios")
+            return playSeriesTicket(session, asset.contentId, elegido)
+        }
+        return startPlayVod(
+            session = session,
+            contentId = asset.contentId,
+            type = asset.type ?: "1",
+            columnId = 0,
+        )
+    }
+
+    /** Ticket de serie con la columna VOD vigente y reintento si el portal la renumeró. */
+    public suspend fun playSeriesTicket(
+        session: ActiveData,
+        seriesContentId: String,
+        episode: EpisodeInfo,
+    ): PlayTicket = playSeriesTicket(
+        session = session,
+        seriesContentId = seriesContentId,
+        episodeContentId = episode.contentId,
+        episodeNumber = episode.seriesNumber ?: 1,
+    )
+
+    /** Variante por ids, útil cuando el episodio viene fusionado de otra copia. */
+    public suspend fun playSeriesTicket(
+        session: ActiveData,
+        seriesContentId: String,
+        episodeContentId: String,
+        episodeNumber: Int,
+    ): PlayTicket {
+        var ultimo: XuperException? = null
+        val intentar: suspend (List<Long>) -> PlayTicket? = { columnas ->
+            var encontrado: PlayTicket? = null
+            for (columna in columnas) {
+                try {
+                    encontrado = startPlayVod(
+                        session = session,
+                        contentId = episodeContentId,
+                        type = "0",
+                        columnId = columna,
+                        seriesContentId = seriesContentId,
+                        episodeNumbers = listOf(episodeNumber),
+                    )
+                    break
+                } catch (e: XuperException.Portal) {
+                    ultimo = e
+                    // Solo una columna inexistente justifica probar la siguiente.
+                    if (e.returnCode != "portal100002") throw e
+                }
+            }
+            encontrado
+        }
+
+        intentar(vodColumnCandidates(session))?.let { return it }
+
+        // El portal pudo renumerar el árbol: se descarta la caché y se reintenta una vez.
+        invalidateVodColumns()
+        intentar(vodColumnCandidates(session))?.let { return it }
+
+        throw ultimo ?: XuperException.Protocol("No hay una columna VOD válida para la serie")
+    }
+
+    /**
+     * POST /v10/startPlayVOD — ticket de reproducción (nivel bajo).
      * Película: contentId=<peli>, type="1", columnId=0, seriesContentId="", episodeNumberList=[].
-     * Serie:    contentId=<episodio>, seriesContentId=<temporada>, type="0", columnId=vodRoot (87026),
-     *           episodeNumberList=[n].
+     * Serie:    contentId=<episodio>, seriesContentId=<temporada>, type="0",
+     *           columnId de la columna vigente, episodeNumberList=[n].
+     *
+     * Para series no se debe fijar la columna a mano: usar [playTicket] o
+     * [playSeriesTicket], que descubren la columna vigente del portal.
      */
     public suspend fun startPlayVod(
         session: ActiveData,

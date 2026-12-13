@@ -284,15 +284,9 @@ fun PlayerScreen(payload: PlayerPayload, onClose: () -> Unit) {
                             ?: full.simpleProgramList.firstOrNull()
                             ?: error("La serie no tiene episodios")
                         episodioActual = primero
-                        XuperRepository.startPlayVod(
-                            contentId = primero.contentId,
-                            type = "0",
-                            columnId = 87026,
-                            seriesContentId = kind.asset.contentId,
-                            episodeNumbers = listOf(primero.seriesNumber ?: 1),
-                        )
+                        XuperRepository.playTicket(kind.asset, primero)
                     } else {
-                        XuperRepository.startPlayVod(kind.asset.contentId, kind.asset.type ?: "1")
+                        XuperRepository.playTicket(kind.asset)
                     }
                     if (saved != null) reanudarEn = saved.positionMs
                     val opciones = XuperRepository.vodStreams(ticket, payload.title)
@@ -313,13 +307,7 @@ fun PlayerScreen(payload: PlayerPayload, onClose: () -> Unit) {
                     val saved = com.xuperclean.tv.data.WatchStore
                         .findEpisode(kind.episode.contentId)
                     if (saved != null) reanudarEn = saved.positionMs
-                    val ticket = XuperRepository.startPlayVod(
-                        contentId = kind.episode.contentId,
-                        type = "0",
-                        columnId = 87026, // columna raíz VOD (iptv-api.md §14)
-                        seriesContentId = kind.asset.contentId,
-                        episodeNumbers = listOf(kind.episode.seriesNumber ?: 1),
-                    )
+                    val ticket = XuperRepository.playTicket(kind.asset, kind.episode)
                     val opciones = XuperRepository.vodStreams(ticket, payload.title)
                     val primera = opciones.firstOrNull()
                     if (primera == null) errorMsg = "Episodio no disponible"
