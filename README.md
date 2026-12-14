@@ -258,6 +258,7 @@ estilo, tamaño, posición y z-order originales, incluida una ventana maximizada
 ./gradlew :desktop:test                      # lógica del estilo nativo, sin ventanas
 ./gradlew :desktop:fullscreenProbe           # ventana Compose real con el vídeo embebido
 ./gradlew :desktop:fullscreenProbe -Plegacy  # reproduce el comportamiento anterior (falla)
+./gradlew :desktop:playerProbe               # reproductor real con un canal (requiere red)
 ```
 
 ---

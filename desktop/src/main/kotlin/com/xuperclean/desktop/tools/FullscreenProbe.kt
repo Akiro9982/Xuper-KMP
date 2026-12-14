@@ -101,6 +101,10 @@ private suspend fun ejecutar(
         return
     }
     val user32 = User32.INSTANCE
+    linea(
+        "  ventana activa=${window.isActive} " +
+            "foco=${java.awt.KeyboardFocusManager.getCurrentKeyboardFocusManager().focusOwner != null}",
+    )
 
     // --- 1) cuadro blanco: fondo del panel que contiene el vídeo pesado
     val canvas = buscarCanvas(window)
@@ -285,6 +289,7 @@ private suspend fun ejecutar(
         "style=0x${Integer.toHexString(trasMax.style)}",
     )
     // Se deja la ventana flotante con la geometría original para la última prueba.
+    (window as? java.awt.Frame)?.extendedState = java.awt.Frame.NORMAL
     estado.placement = WindowPlacement.Floating
     window.setBounds(48, 48, 900, 560)
     delay(1000)
@@ -303,27 +308,352 @@ private suspend fun ejecutar(
     DesktopFullscreen.exit(window)
     delay(800)
     comprobarFuera("salida tras perder/recuperar el foco", baseFinal, placementEsperado = null)
+
+    // --- 7) tamaño real de la app (1240x720) y la barra de tareas
+    val areaTrabajo = areaDeTrabajo(hwnd)
+    linea("  área de trabajo: ${rectTexto(areaTrabajo)}")
+    (window as? java.awt.Frame)?.extendedState = java.awt.Frame.NORMAL
+    window.setBounds(63, 0, 1240, 720)
+    delay(1000)
+    val baseApp = estadoDe(hwnd)
+    val clienteApp = clienteEnPantalla(hwnd)
+    linea("  app 1240x720: rect=${rectTexto(baseApp.rect)} cliente=${rectTexto(clienteApp)}")
+    DesktopFullscreen.enter(window)
+    delay(1500)
+    DesktopFullscreen.exit(window)
+    delay(1500)
+    val trasApp = estadoDe(hwnd)
+    comprobar(
+        cerca(trasApp.rect, baseApp.rect),
+        "1240x720: al salir recupera exactamente su tamaño",
+        "${rectTexto(trasApp.rect)} vs ${rectTexto(baseApp.rect)}",
+    )
+    comprobar(
+        cerca(clienteEnPantalla(hwnd), clienteApp),
+        "1240x720: el área visible vuelve a ser la misma",
+        "${rectTexto(clienteEnPantalla(hwnd))} vs ${rectTexto(clienteApp)}",
+    )
+    comprobar(
+        dentroDelArea(hwnd, areaTrabajo),
+        "1240x720: la ventana no se expande por debajo de la barra de tareas",
+        "${rectTexto(trasApp.rect)} vs área ${rectTexto(areaTrabajo)}",
+    )
+    comprobar(
+        (trasApp.style and WS_MAXIMIZE) == 0,
+        "1240x720: sigue sin maximizar",
+        "style=0x${Integer.toHexString(trasApp.style)}",
+    )
+
+    // --- 8) maximizar con el botón de AWT y entrar/salir de pantalla completa
+    (window as? java.awt.Frame)?.extendedState = java.awt.Frame.MAXIMIZED_BOTH
+    delay(1200)
+    val rectMaxAwt = estadoDe(hwnd).rect
+    linea("  maximizada con AWT: rect=${rectTexto(rectMaxAwt)} zoomed=${user32Extra.IsZoomed(hwnd).booleanValue()} placement=${estado.placement}")
+    DesktopFullscreen.enter(window)
+    delay(1200)
+    DesktopFullscreen.exit(window)
+    delay(1500)
+    val trasMaxAwt = estadoDe(hwnd)
+    linea("  tras salir: rect=${rectTexto(trasMaxAwt.rect)} zoomed=${user32Extra.IsZoomed(hwnd).booleanValue()} cliente=${rectTexto(clienteEnPantalla(hwnd))} placement=${estado.placement} style=0x${Integer.toHexString(trasMaxAwt.style)}")
+    comprobar(
+        (trasMaxAwt.style and WS_MAXIMIZE) != 0,
+        "maximizada con AWT: al salir sigue maximizada de verdad",
+        "style=0x${Integer.toHexString(trasMaxAwt.style)}",
+    )
+    comprobar(
+        dentroDelArea(hwnd, areaTrabajo),
+        "maximizada con AWT: no se expande por debajo de la barra de tareas",
+        "${rectTexto(trasMaxAwt.rect)} vs área ${rectTexto(areaTrabajo)}",
+    )
+    // Al restaurar (doble clic en la barra de título) debe quedar dentro del área.
+    (window as? java.awt.Frame)?.extendedState = java.awt.Frame.NORMAL
+    delay(1200)
+    val restaurada = estadoDe(hwnd)
+    linea("  restaurada: rect=${rectTexto(restaurada.rect)} placement=${estado.placement}")
+    comprobar(
+        dentroDelArea(hwnd, areaTrabajo),
+        "maximizada con AWT: al restaurar queda dentro del área de trabajo",
+        "${rectTexto(restaurada.rect)} vs área ${rectTexto(areaTrabajo)}",
+    )
+    comprobar(
+        (restaurada.style and WS_MAXIMIZE) == 0,
+        "maximizada con AWT: al restaurar ya no está maximizada",
+        "style=0x${Integer.toHexString(restaurada.style)}",
+    )
+
+    // --- 10) salida desde un hilo que no es el de la interfaz (fin de vídeo)
+    // `player.onEnd` llega desde el hilo de mpv y llama a cerrar() -> exit().
+    (window as? java.awt.Frame)?.extendedState = java.awt.Frame.MAXIMIZED_BOTH
+    delay(1200)
+    val rectMaxHilo = estadoDe(hwnd).rect
+    DesktopFullscreen.enter(window)
+    delay(1200)
+    val hilo = Thread { DesktopFullscreen.exit(window) }
+    hilo.start()
+    hilo.join()
+    delay(1500)
+    val trasHilo = estadoDe(hwnd)
+    linea("  salida desde otro hilo: rect=${rectTexto(trasHilo.rect)} zoomed=${user32Extra.IsZoomed(hwnd).booleanValue()} cliente=${rectTexto(clienteEnPantalla(hwnd))} placement=${estado.placement}")
+    comprobar(
+        user32Extra.IsZoomed(hwnd).booleanValue() == ((rectMaxHilo.bottom - rectMaxHilo.top) > 0),
+        "salida desde otro hilo: la ventana maximizada sigue maximizada",
+        "zoomed=${user32Extra.IsZoomed(hwnd).booleanValue()} rect=${rectTexto(trasHilo.rect)}",
+    )
+    comprobar(
+        dentroDelArea(hwnd, areaTrabajo),
+        "salida desde otro hilo: no se expande por debajo de la barra de tareas",
+        "${rectTexto(trasHilo.rect)} vs área ${rectTexto(areaTrabajo)}",
+    )
+    (window as? java.awt.Frame)?.extendedState = java.awt.Frame.NORMAL
+    window.setBounds(63, 0, 1240, 720)
+    delay(1000)
+
+    // --- 11) entrar en pantalla completa desde otro hilo (cambio de fuente)
+    val baseHilo2 = estadoDe(hwnd)
+    val hilo2 = Thread { DesktopFullscreen.enter(window); DesktopFullscreen.exit(window) }
+    hilo2.start()
+    hilo2.join()
+    delay(1500)
+    comprobar(
+        cerca(estadoDe(hwnd).rect, baseHilo2.rect),
+        "entrar/salir desde otro hilo: la ventana vuelve a su tamaño",
+        "${rectTexto(estadoDe(hwnd).rect)} vs ${rectTexto(baseHilo2.rect)}",
+    )
+    comprobar(
+        dentroDelArea(hwnd, areaTrabajo),
+        "entrar/salir desde otro hilo: dentro del área de trabajo",
+        "${rectTexto(estadoDe(hwnd).rect)} vs área ${rectTexto(areaTrabajo)}",
+    )
+    (window as? java.awt.Frame)?.extendedState = java.awt.Frame.NORMAL
+    window.setBounds(63, 0, 1240, 720)
+    delay(1000)
+    val baseRapida = estadoDe(hwnd)
+    val clienteRapida = clienteEnPantalla(hwnd)
+    repeat(5) {
+        DesktopFullscreen.enter(window)
+        DesktopFullscreen.exit(window)
+    }
+    delay(1500)
+    val trasRapida = estadoDe(hwnd)
+    comprobar(
+        cerca(trasRapida.rect, baseRapida.rect),
+        "alternancia rápida: la ventana vuelve a su tamaño",
+        "${rectTexto(trasRapida.rect)} vs ${rectTexto(baseRapida.rect)}",
+    )
+    comprobar(
+        cerca(clienteEnPantalla(hwnd), clienteRapida),
+        "alternancia rápida: el área visible vuelve a ser la misma",
+        "${rectTexto(clienteEnPantalla(hwnd))} vs ${rectTexto(clienteRapida)}",
+    )
+
+    // --- 12) si algo reaplica el tamaño de pantalla completa tras salir (lo que
+    // produce la ventana «expandida por debajo de la barra de tareas»), la revisión
+    // diferida debe devolver la ventana a su sitio sin tocar nada más.
+    (window as? java.awt.Frame)?.extendedState = java.awt.Frame.NORMAL
+    window.setBounds(63, 0, 1240, 720)
+    delay(1000)
+    val antesSabotaje = estadoDe(hwnd).rect
+    DesktopFullscreen.enter(window)
+    delay(800)
+    DesktopFullscreen.exit(window)
+    delay(80)
+    // Simulación del fallo: alguien (AWT, Compose o Windows) reaplica el rectángulo
+    // del monitor justo después de restaurar.
+    window.setSize(1366, 768)
+    val justoTrasSabotaje = estadoDe(hwnd).rect
+    linea("  sabotaje: rect justo después=${rectTexto(justoTrasSabotaje)}")
+    delay(1200)
+    val trasSabotaje = estadoDe(hwnd)
+    linea("  sabotaje: rect corregido=${rectTexto(trasSabotaje.rect)}")
+    comprobar(
+        cerca(trasSabotaje.rect, antesSabotaje),
+        "una reaplicación tardía del tamaño se corrige sola",
+        "${rectTexto(trasSabotaje.rect)} vs ${rectTexto(antesSabotaje)}",
+    )
+    comprobar(
+        dentroDelArea(hwnd, areaTrabajo),
+        "tras la corrección la ventana no queda bajo la barra de tareas",
+        "${rectTexto(clienteEnPantalla(hwnd))} vs área ${rectTexto(areaTrabajo)}",
+    )
+
+    // --- 13) reproducción del caso maximizado: el estilo dice «maximizada» pero la
+    // ventana sigue con el rectángulo de pantalla completa (AWT puede dejar el estado
+    // maximizado mientras estamos a pantalla completa). Al salir debe quedar en el
+    // rectángulo maximizado real, no al tamaño del monitor.
+    (window as? java.awt.Frame)?.extendedState = java.awt.Frame.NORMAL
+    window.setBounds(63, 0, 1240, 720)
+    delay(800)
+    (window as? java.awt.Frame)?.extendedState = java.awt.Frame.MAXIMIZED_BOTH
+    delay(1200)
+    val rectMaxHibrido = estadoDe(hwnd).rect
+    DesktopFullscreen.enter(window)
+    delay(900)
+    // Híbrido: WS_MAXIMIZE puesto con el rectángulo de pantalla completa todavía.
+    User32.INSTANCE.SetWindowLong(
+        hwnd,
+        -16,
+        User32.INSTANCE.GetWindowLong(hwnd, -16) or WS_MAXIMIZE,
+    )
+    DesktopFullscreen.exit(window)
+    delay(1500)
+    val trasHibrido = estadoDe(hwnd)
+    linea(
+        "  híbrido maximizado: rect=${rectTexto(trasHibrido.rect)} " +
+            "zoomed=${user32Extra.IsZoomed(hwnd).booleanValue()} " +
+            "esperado=${rectTexto(rectMaxHibrido)}",
+    )
+    comprobar(
+        cerca(trasHibrido.rect, rectMaxHibrido),
+        "maximizada híbrida: al salir recupera el rectángulo maximizado real",
+        "${rectTexto(trasHibrido.rect)} vs ${rectTexto(rectMaxHibrido)}",
+    )
+    comprobar(
+        dentroDelArea(hwnd, areaTrabajo),
+        "maximizada híbrida: sin contenido bajo la barra de tareas",
+        rectTexto(clienteEnPantalla(hwnd)),
+    )
+    (window as? java.awt.Frame)?.extendedState = java.awt.Frame.NORMAL
+    delay(800)
+
+    // --- 14) maximizada: si después de salir alguien la des-maximiza (Compose puede
+    // aplicar Floating), debe volver a su rectángulo **normal**, no al de pantalla
+    // completa que Windows pudo memorizar al moverla estando maximizada.
+    window.setBounds(63, 0, 1240, 720)
+    delay(1000)
+    val normalOriginal = estadoDe(hwnd).rect
+    (window as? java.awt.Frame)?.extendedState = java.awt.Frame.MAXIMIZED_BOTH
+    delay(1200)
+    DesktopFullscreen.enter(window)
+    delay(900)
+    DesktopFullscreen.exit(window)
+    delay(1200)
+    // Lo que haría Compose/AWT al des-maximizar la ventana.
+    (window as? java.awt.Frame)?.extendedState = java.awt.Frame.NORMAL
+    delay(1500)
+    val trasDesmaximizar = estadoDe(hwnd)
+    linea(
+        "  des-maximizar tras pantalla completa: rect=${rectTexto(trasDesmaximizar.rect)} " +
+            "normal original=${rectTexto(normalOriginal)}",
+    )
+    comprobar(
+        cerca(trasDesmaximizar.rect, normalOriginal),
+        "maximizada y luego des-maximizada: vuelve a su rectángulo normal",
+        "${rectTexto(trasDesmaximizar.rect)} vs ${rectTexto(normalOriginal)}",
+    )
+    comprobar(
+        dentroDelArea(hwnd, areaTrabajo),
+        "maximizada y luego des-maximizada: sin contenido bajo la barra de tareas",
+        rectTexto(clienteEnPantalla(hwnd)),
+    )
+
+    // --- 15) maximizada: el síntoma reportado. Al salir, AWT des-maximiza la ventana
+    // y la deja con el tamaño del monitor; la vigilancia debe devolverla a maximizada
+    // (es lo que se arreglaba a mano pulsando maximizar).
+    (window as? java.awt.Frame)?.extendedState = java.awt.Frame.NORMAL
+    window.setBounds(63, 0, 1240, 720)
+    delay(800)
+    (window as? java.awt.Frame)?.extendedState = java.awt.Frame.MAXIMIZED_BOTH
+    delay(1200)
+    val rectMax15 = estadoDe(hwnd).rect
+    DesktopFullscreen.enter(window)
+    delay(900)
+    DesktopFullscreen.exit(window)
+    delay(900) // más allá de las primeras revisiones: el fallo llega tarde
+    (window as? java.awt.Frame)?.extendedState = java.awt.Frame.NORMAL
+    window.setSize(1366, 768)
+    val rota = estadoDe(hwnd)
+    linea(
+        "  maximizada + des-maximizada tardía: rect=${rectTexto(rota.rect)} " +
+            "zoomed=${user32Extra.IsZoomed(hwnd).booleanValue()}",
+    )
+    delay(2500)
+    val reparada = estadoDe(hwnd)
+    linea(
+        "  reparada: rect=${rectTexto(reparada.rect)} " +
+            "zoomed=${user32Extra.IsZoomed(hwnd).booleanValue()} " +
+            "esperado=${rectTexto(rectMax15)}",
+    )
+    comprobar(
+        user32Extra.IsZoomed(hwnd).booleanValue() && cerca(reparada.rect, rectMax15),
+        "maximizada + des-maximizada tardía: la vigilancia la devuelve a maximizada",
+        "${rectTexto(reparada.rect)} vs ${rectTexto(rectMax15)}",
+    )
+    comprobar(
+        dentroDelArea(hwnd, areaTrabajo),
+        "maximizada + des-maximizada tardía: sin contenido bajo la barra de tareas",
+        rectTexto(clienteEnPantalla(hwnd)),
+    )
+    (window as? java.awt.Frame)?.extendedState = java.awt.Frame.NORMAL
+    delay(800)
+
+    // --- 16) el patrón de la captura: ventana «flotante» con el rectángulo maximizado
+    // y el bit WS_MAXIMIZE puesto (IsZoomed miente). El cliente queda 8 px bajo la
+    // barra de tareas y solo se arreglaba pulsando maximizar.
+    (window as? java.awt.Frame)?.extendedState = java.awt.Frame.NORMAL
+    window.setBounds(63, 0, 1240, 720)
+    delay(800)
+    (window as? java.awt.Frame)?.extendedState = java.awt.Frame.MAXIMIZED_BOTH
+    delay(1200)
+    val rectMax16 = estadoDe(hwnd).rect
+    DesktopFullscreen.enter(window)
+    delay(800)
+    DesktopFullscreen.exit(window)
+    delay(600) // tras la restauración inicial, antes de las revisiones tardías
+    // Híbrido: rectángulo maximizado sin zoom real, pero con el bit WS_MAXIMIZE.
+    User32.INSTANCE.ShowWindow(hwnd, 9) // SW_RESTORE: des-maximiza de verdad
+    delay(300)
+    linea(
+        "  tras SW_RESTORE: rect=${rectTexto(estadoDe(hwnd).rect)} " +
+            "zoomed=${user32Extra.IsZoomed(hwnd).booleanValue()} " +
+            "cliente=${rectTexto(clienteEnPantalla(hwnd))}",
+    )
+    User32.INSTANCE.SetWindowPos(
+        hwnd,
+        WinDef.HWND(com.sun.jna.Pointer.createConstant(-2L)),
+        rectMax16.left,
+        rectMax16.top,
+        rectMax16.right - rectMax16.left,
+        rectMax16.bottom - rectMax16.top,
+        0x0020 or 0x0040,
+    )
+    linea(
+        "  tras mover al rect maximizado: rect=${rectTexto(estadoDe(hwnd).rect)} " +
+            "zoomed=${user32Extra.IsZoomed(hwnd).booleanValue()} " +
+            "cliente=${rectTexto(clienteEnPantalla(hwnd))}",
+    )
+    User32.INSTANCE.SetWindowLong(
+        hwnd,
+        -16,
+        User32.INSTANCE.GetWindowLong(hwnd, -16) or WS_MAXIMIZE,
+    )
+    val hibrido = estadoDe(hwnd)
+    linea(
+        "  híbrido en rect maximizado: rect=${rectTexto(hibrido.rect)} " +
+            "zoomed=${user32Extra.IsZoomed(hwnd).booleanValue()} " +
+            "showCmd=${showCmdDe(hwnd)} cliente=${rectTexto(clienteEnPantalla(hwnd))}",
+    )
+    delay(2500)
+    val reparado16 = estadoDe(hwnd)
+    linea(
+        "  reparado: rect=${rectTexto(reparado16.rect)} showCmd=${showCmdDe(hwnd)} " +
+            "cliente=${rectTexto(clienteEnPantalla(hwnd))}",
+    )
+    comprobar(
+        showCmdDe(hwnd) == 3,
+        "híbrido en rect maximizado: queda maximizada de verdad (showCmd=SW_SHOWMAXIMIZED)",
+        "showCmd=${showCmdDe(hwnd)}",
+    )
+    comprobar(
+        dentroDelArea(hwnd, areaTrabajo),
+        "híbrido en rect maximizado: el cliente vuelve a estar dentro del área",
+        "${rectTexto(clienteEnPantalla(hwnd))} vs área ${rectTexto(areaTrabajo)}",
+    )
+    (window as? java.awt.Frame)?.extendedState = java.awt.Frame.NORMAL
+    delay(800)
 }
 
 // ------------------------------------------------------------------ utilidades
 
-private const val WS_CAPTION = 0x00C00000
-private const val WS_POPUP = 0x80000000.toInt()
-private const val WS_EX_TOPMOST = 0x00000008
-private const val WS_MAXIMIZE = 0x01000000
-
-/**
- * Reproducción fiel del código anterior (v0.2.4), solo para que la sonda demuestre el
- * fallo que se corrigió:
- *
- *  - cambiaba el estilo a `WS_POPUP`,
- *  - intentaba `SetWindowPos` con el pseudo-handle de 32 bits que JNA crea para
- *    `Pointer.createConstant(-1)` → Windows responde `ERROR_INVALID_WINDOW_HANDLE` y
- *    la ventana no se movía,
- *  - confiaba el tamaño real a `WindowState.placement = Fullscreen` (AWT
- *    `setFullScreenWindow`) y, al salir, AWT reponía el estilo que encontró, que ya
- *    era `WS_POPUP`: la ventana quedaba sin bordes y a tamaño del monitor.
- */
 private object LegacyFullscreen {
     private var hwnd: WinDef.HWND? = null
     private var estilo = 0
@@ -361,38 +691,6 @@ private object LegacyFullscreen {
     }
 }
 
-private class EstadoVentana(val style: Int, val exStyle: Int, val rect: WinDef.RECT)
-
-private fun estadoDe(hwnd: WinDef.HWND): EstadoVentana {
-    val user32 = User32.INSTANCE
-    val rect = WinDef.RECT().also { user32.GetWindowRect(hwnd, it) }
-    return EstadoVentana(
-        user32.GetWindowLong(hwnd, -16),
-        user32.GetWindowLong(hwnd, -20),
-        rect,
-    )
-}
-
-private fun monitorDe(hwnd: WinDef.HWND): WinDef.RECT {
-    val user32 = User32.INSTANCE
-    val monitor = user32.MonitorFromWindow(hwnd, 2)
-        ?: error("sin monitor para el HWND")
-    val info = WinUser.MONITORINFO().also { it.cbSize = it.size() }
-    check(user32.GetMonitorInfo(monitor, info).booleanValue()) { "GetMonitorInfo falló" }
-    return info.rcMonitor
-}
-
-private fun rectIgual(a: WinDef.RECT, b: WinDef.RECT): Boolean =
-    a.left == b.left && a.top == b.top && a.right == b.right && a.bottom == b.bottom
-
-/** Tolerancia de 1 px: Windows puede ajustar el marco al restaurar. */
-private fun cerca(a: WinDef.RECT, b: WinDef.RECT): Boolean =
-    kotlin.math.abs(a.left - b.left) <= 1 && kotlin.math.abs(a.top - b.top) <= 1 &&
-        kotlin.math.abs((a.right - a.left) - (b.right - b.left)) <= 1 &&
-        kotlin.math.abs((a.bottom - a.top) - (b.bottom - b.top)) <= 1
-
-private fun rectTexto(r: WinDef.RECT): String =
-    "${r.left},${r.top} ${r.right - r.left}x${r.bottom - r.top}"
 
 private var procesoMpv: Process? = null
 

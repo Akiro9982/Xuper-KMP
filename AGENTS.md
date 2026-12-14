@@ -51,6 +51,8 @@ Comandos disponibles:
 ./gradlew :desktop:test              # lógica pura, sin abrir ventanas
 ./gradlew :desktop:fullscreenProbe   # ventana Compose real + mpv embebido, en escritorio oculto
 ./gradlew :desktop:fullscreenProbe -Plegacy  # reproduce el fallo corregido: debe fallar
+./gradlew :desktop:playerProbe       # reproductor real con un canal del portal (requiere red)
+./gradlew :desktop:updateProbe       # instalador de actualizaciones (msiexec simulado)
 ```
 
 Sin permiso explícito del usuario, no hagas nada de esto en el escritorio visible:

@@ -58,7 +58,7 @@ public sealed interface InstallResult {
  * exactamente la misma lógica de versiones y changelog.
  */
 public class UpdateController(
-    private val client: UpdateClient,
+    private val client: UpdateChecker,
     public val channel: UpdateChannel,
     public val currentVersion: AppVersion,
     private val downloader: UpdateDownloader,
@@ -105,8 +105,23 @@ public class UpdateController(
         if (_state.value is UpdateState.Idle) check()
     }
 
+    /**
+     * Descarga la actualización **sin** lanzar el instalador.
+     *
+     * En escritorio el instalador se lanza solo cuando el usuario confirma
+     * («Instalar y cerrar Xuper»): si se lanzara al terminar la descarga, el script
+     * quedaría esperando en una consola abierta y se podrían solapar dos.
+     */
+    public fun download() {
+        iniciarDescarga(instalarAlTerminar = false)
+    }
+
     /** Descarga la actualización disponible y abre el instalador. */
     public fun downloadAndInstall() {
+        iniciarDescarga(instalarAlTerminar = true)
+    }
+
+    private fun iniciarDescarga(instalarAlTerminar: Boolean) {
         val update = when (val actual = _state.value) {
             is UpdateState.Available -> actual.update
             // Un fallo de descarga conserva la actualización en el estado: reintentar
@@ -126,7 +141,7 @@ public class UpdateController(
                 downloadedPath = path
                 pendingUpdate = update
                 _state.value = UpdateState.Ready(update, path)
-                launchInstall(update, path)
+                if (instalarAlTerminar) launchInstall(update, path)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

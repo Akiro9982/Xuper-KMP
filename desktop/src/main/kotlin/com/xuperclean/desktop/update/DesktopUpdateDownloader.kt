@@ -18,14 +18,15 @@ import java.security.MessageDigest
 /**
  * Actualizador de escritorio (MSI por usuario).
  *
- * - Descarga en %LOCALAPPDATA%\Xuper\updates (sin permisos de administrador).
+ * - Descarga en `%LOCALAPPDATA%\XuperUpdates` (fuera de la carpeta de instalación:
+ *   una actualización del MSI no puede borrar el instalador a medio ejecutar).
  * - Verifica el SHA-256 publicado por GitHub antes de ejecutar nada.
  * - El MSI se instala con msiexec /passive en modo «por usuario».
- * - Un script .cmd espera a que Xuper cierre para no bloquear el ejecutable,
- *   instala y vuelve a abrir la app.
+ * - Un script .cmd espera a que Xuper cierre, instala (con un reintento) y vuelve a
+ *   abrir la app. Solo se lanza cuando el usuario confirma el cierre.
  */
 class DesktopUpdateDownloader(
-    private val updateDir: Path = carpetaPorDefecto(),
+    internal val updateDir: Path = carpetaPorDefecto(),
 ) : UpdateDownloader {
 
     override suspend fun download(
@@ -130,15 +131,36 @@ class DesktopUpdateDownloader(
                     ),
                     StandardCharsets.UTF_8,
                 )
-                // /min crea una consola propia: el script sobrevive al cierre de la app
-                // (con /b compartiría la consola del proceso y podría morir con él).
-                val comando = "\"${script.toAbsolutePath()}\""
-                ProcessBuilder("cmd.exe", "/c", "start", "", "/min", comando).start()
+                if (!lanzarScript(script)) {
+                    return@withContext InstallResult.Failed(
+                        "No se pudo iniciar el instalador. Revisa $script",
+                    )
+                }
                 InstallResult.Started
             } catch (e: Exception) {
                 InstallResult.Failed("No se pudo preparar el instalador: ${e.message ?: "sin detalle"}")
             }
         }
+
+    /**
+     * Comando con el que se lanza el script.
+     *
+     * La ruta va **sin comillas manuales**: Java la entrecomilla al construir la línea
+     * de comandos. Es la forma canónica y evita ambigüedades con rutas que llevan
+     * espacios o comillas (el comando anterior también funcionaba, pero su corrección
+     * no era el fallo: el problema era lanzar el instalador al descargar).
+     */
+    internal fun comandoDeLanzamiento(script: Path): List<String> =
+        listOf("cmd.exe", "/c", "start", "", "/min", script.toAbsolutePath().toString())
+
+    /** Lanza el .cmd en su propia consola minimizada (sobrevive al cierre de la app). */
+    internal fun lanzarScript(script: Path): Boolean = runCatching {
+        ProcessBuilder(comandoDeLanzamiento(script))
+            .redirectOutput(ProcessBuilder.Redirect.DISCARD)
+            .redirectError(ProcessBuilder.Redirect.DISCARD)
+            .start()
+        true
+    }.getOrDefault(false)
 
     /** `jpackage.app-path` solo existe en la app empaquetada; en desarrollo no se instala. */
     private fun ejecutableInstalado(): Path? {
@@ -161,25 +183,50 @@ class DesktopUpdateDownloader(
         }
     }
 
-    private fun scriptDeInstalacion(pid: Long, msi: Path, exe: Path, log: Path): String =
+    /**
+     * Script de instalación.
+     *
+     * - Espera al proceso de Xuper con `tasklist /FO CSV` + `findstr` sobre el PID
+     *   entrecomillado (el `find` anterior coincidía por subcadena y podía esperar a
+     *   un PID ajeno para siempre), con un tope de ~2 minutos.
+     * - Instala con msiexec /passive y reintenta una vez si falla por un error
+     *   transitorio (archivos aún en uso, otra instalación en curso).
+     * - Trata 3010 (reinicio requerido) como éxito.
+     * - Vuelve a abrir Xuper y se borra a sí mismo.
+     */
+    internal fun scriptDeInstalacion(pid: Long, msi: Path, exe: Path, log: Path): String =
         listOf(
             "@echo off",
-            "chcp 65001 >NUL",
-            "setlocal",
+            "setlocal EnableExtensions",
             "set \"PID=$pid\"",
             "set \"MSI=$msi\"",
             "set \"EXE=$exe\"",
             "set \"LOG=$log\"",
+            "set \"ESPERAS=0\"",
+            "set \"INTENTOS=0\"",
             ":esperar",
-            "tasklist /FI \"PID eq %PID%\" /NH 2>NUL | find \"%PID%\" >NUL",
-            "if not errorlevel 1 (",
-            "  ping -n 2 127.0.0.1 >NUL",
-            "  goto esperar",
-            ")",
+            "tasklist /FI \"PID eq %PID%\" /FO CSV /NH 2>NUL | findstr /L /C:\"\\\"%PID%\\\"\" >NUL",
+            "if errorlevel 1 goto listo",
+            "set /a ESPERAS+=1",
+            "if %ESPERAS% GEQ 60 goto listo",
+            "ping -n 2 127.0.0.1 >NUL",
+            "goto esperar",
+            ":listo",
             "ping -n 3 127.0.0.1 >NUL",
+            ":instalar",
             "start \"\" /wait msiexec /i \"%MSI%\" /passive /norestart /L*v \"%LOG%\"",
+            "if errorlevel 3010 goto fin",
+            "if not errorlevel 1 goto fin",
+            "set /a INTENTOS+=1",
+            "if %INTENTOS% GEQ 2 goto fin",
+            "ping -n 6 127.0.0.1 >NUL",
+            "goto instalar",
+            ":fin",
+            "set \"CODIGO=%ERRORLEVEL%\"",
+            "> \"%LOG%.codigo\" echo %CODIGO%",
             "if exist \"%EXE%\" start \"\" \"%EXE%\"",
             "del \"%~f0\" >NUL 2>&1",
+            "exit /b",
         ).joinToString("\r\n", postfix = "\r\n")
 
     private fun ByteArray.toHex(): String = joinToString("") { byte ->
@@ -187,10 +234,14 @@ class DesktopUpdateDownloader(
     }
 
     companion object {
+        /**
+         * Fuera de `%LOCALAPPDATA%\Xuper`: el MSI es dueño de esa carpeta y una
+         * actualización podía borrar el script/MSI mientras se ejecutaban.
+         */
         private fun carpetaPorDefecto(): Path {
             val local = System.getenv("LOCALAPPDATA")?.takeIf { it.isNotBlank() }
                 ?: Paths.get(System.getProperty("user.home"), "AppData", "Local").toString()
-            return Paths.get(local, "Xuper", "updates")
+            return Paths.get(local, "XuperUpdates")
         }
     }
 }

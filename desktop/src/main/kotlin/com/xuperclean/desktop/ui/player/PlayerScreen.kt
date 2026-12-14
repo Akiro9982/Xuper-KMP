@@ -228,10 +228,27 @@ fun PlayerScreen(
     var previousVolume by remember { mutableStateOf(100) }
     var videoCanvas by remember { mutableStateOf<java.awt.Canvas?>(null) }
     var fullscreen by remember { mutableStateOf(false) }
+    val densidad = androidx.compose.ui.platform.LocalDensity.current
 
     fun showControls() {
         lastActivity = System.nanoTime()
         controlsVisible = true
+    }
+
+    /** Traza del estado de la ventana visto desde AWT/Compose. */
+    fun trazaUi(evento: String) {
+        val lienzo = lienzoDeVideo(window)
+        val i = window.insets
+        DesktopFullscreen.traza(
+            "UI $evento placement=${windowState.placement} size=${windowState.size} " +
+                "awt=${window.width}x${window.height}@${window.x},${window.y} " +
+                "insets=${i.top}/${i.bottom}/${i.left}/${i.right} " +
+                "cliente=${window.width - i.left - i.right}x${window.height - i.top - i.bottom} " +
+                "canvas=${lienzo?.let { "${it.width}x${it.height}" } ?: "sin canvas"} " +
+                "ext=0x${Integer.toHexString((window as? java.awt.Frame)?.extendedState ?: 0)} " +
+                "maximizada=${DesktopFullscreen.estaMaximizada(window)} " +
+                "activa=${window.isActive}",
+        )
     }
 
     /**
@@ -246,11 +263,26 @@ fun PlayerScreen(
      * peleaban. Aquí solo se cambia el estilo nativo.
      */
     fun toggleFullscreen(): Boolean {
-        fullscreen = if (fullscreen) {
+        if (fullscreen) {
             DesktopFullscreen.exit(window)
-            false
+            fullscreen = false
+            // Compose tiene que ver el estado real de la ventana. Al quitar y reponer
+            // el estilo, AWT puede quedarse creyendo que está «flotante» aunque siga
+            // maximizada; en ese caso Compose aplicaría el tamaño de pantalla completa
+            // como ventana flotante y la dejaría por debajo de la barra de tareas
+            // (había que pulsar maximizar para arreglarlo).
+            windowState.placement =
+                if (DesktopFullscreen.estaMaximizada(window)) WindowPlacement.Maximized
+                else WindowPlacement.Floating
+            // El tamaño que Compose tenía era el de pantalla completa; se alinea con
+            // la ventana real para que no reaplique el tamaño antiguo.
+            windowState.size = with(densidad) {
+                androidx.compose.ui.unit.DpSize(window.width.toDp(), window.height.toDp())
+            }
+            trazaUi("tras salir de pantalla completa")
         } else {
-            DesktopFullscreen.enter(window)
+            fullscreen = DesktopFullscreen.enter(window)
+            trazaUi("tras entrar en pantalla completa")
         }
         showControls()
         return fullscreen
@@ -558,9 +590,21 @@ fun PlayerScreen(
             }
         }
         window.addWindowListener(oyenteFoco)
+        // Traza de los cambios de tamaño/posición de la ventana mientras se reproduce.
+        val oyenteVentana = object : java.awt.event.ComponentAdapter() {
+            override fun componentResized(e: java.awt.event.ComponentEvent?) {
+                trazaUi("ventana redimensionada")
+            }
+
+            override fun componentMoved(e: java.awt.event.ComponentEvent?) {
+                trazaUi("ventana movida")
+            }
+        }
+        window.addComponentListener(oyenteVentana)
         onDispose {
             manager.removeKeyEventDispatcher(dispatcher)
             window.removeWindowListener(oyenteFoco)
+            window.removeComponentListener(oyenteVentana)
             DesktopFullscreen.release(window)
             window.cursor = java.awt.Cursor.getDefaultCursor()
             videoCanvas?.cursor = java.awt.Cursor.getDefaultCursor()
@@ -594,6 +638,7 @@ fun PlayerScreen(
                 !DesktopFullscreen.isActiveFor(window)
             ) {
                 windowState.placement = WindowPlacement.Floating
+                trazaUi("vigilancia: placement Fullscreen -> Floating")
             }
             val ahora = System.nanoTime()
             // Si el usuario navega con TAB y deja de pulsar teclas, la barra vuelve
@@ -938,6 +983,15 @@ fun PlayerScreen(
             onDismiss = { verAjustes = false },
         )
     }
+}
+
+/** Primer Canvas de la ventana (la superficie del vídeo), para la traza. */
+private fun lienzoDeVideo(componente: java.awt.Component): java.awt.Canvas? {
+    if (componente is java.awt.Canvas) return componente
+    if (componente is java.awt.Container) {
+        for (hijo in componente.components) lienzoDeVideo(hijo)?.let { return it }
+    }
+    return null
 }
 
 private val hiddenPlayerCursor: java.awt.Cursor by lazy {

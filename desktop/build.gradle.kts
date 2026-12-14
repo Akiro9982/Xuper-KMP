@@ -19,6 +19,13 @@ val appVersionName = (project.findProperty("appVersionName") as String?)
 /** jpackage exige una versión numérica de hasta tres componentes. */
 val jpackageVersion = appVersionName.substringBefore('-')
 
+// Overrides solo para auditorías: permiten generar un MSI desechable
+// (por ejemplo XuperUpdateAudit) sin tocar la instalación real.
+val auditPackageName = providers.gradleProperty("desktopPackageName").orNull
+val auditPackageVersion = providers.gradleProperty("desktopPackageVersion").orNull
+val auditShortcut = providers.gradleProperty("desktopShortcut").orNull?.toBoolean()
+val auditMenuGroup = providers.gradleProperty("desktopMenuGroup").orNull
+
 
 kotlin {
     // JDK del host: JBR 25. Java y Kotlin alineados (Kotlin 2.4 soporta target 25 en JVM).
@@ -93,6 +100,38 @@ tasks.register<JavaExec>("fullscreenProbe") {
     if (providers.gradleProperty("legacy").isPresent) args("--legacy")
 }
 
+/**
+ * Prueba de punta a punta del reproductor real (requiere red): abre un canal del
+ * portal con el `PlayerScreen` de verdad y comprueba entrar/salir de pantalla
+ * completa con F11, maximizar, cerrar el reproductor y repetir el ciclo. Todo en un
+ * escritorio oculto.
+ */
+tasks.register<JavaExec>("playerProbe") {
+    group = "verification"
+    description = "Reproduce un canal real y comprueba la pantalla completa en un escritorio oculto"
+    mainClass.set("com.xuperclean.desktop.tools.DesktopProbeLauncherKt")
+    classpath = sourceSets["main"].runtimeClasspath
+    jvmArgs("--enable-native-access=ALL-UNNAMED")
+    systemProperty("xuper.probe.classpath", sourceSets["main"].runtimeClasspath.asPath)
+    args("--player")
+}
+
+/**
+ * Auditoría del actualizador: lanza el script real (con msiexec simulado) en un
+ * escritorio oculto y comprueba lanzamiento, espera al PID, instalación, reintento,
+ * reapertura y autoborrado.
+ */
+tasks.register<JavaExec>("updateProbe") {
+    group = "verification"
+    description = "Audita el instalador de actualizaciones de escritorio en un escritorio oculto"
+    mainClass.set("com.xuperclean.desktop.tools.DesktopProbeLauncherKt")
+    classpath = sourceSets["main"].runtimeClasspath
+    jvmArgs("--enable-native-access=ALL-UNNAMED")
+    systemProperty("xuper.probe.classpath", sourceSets["main"].runtimeClasspath.asPath)
+    args("--update")
+    providers.gradleProperty("realMsi").orNull?.let { args("--real=$it") }
+}
+
 tasks.register<JavaExec>("liveInfo") {
     group = "verification"
     description = "Muestra los campos disponibles en el catálogo de TV en vivo"
@@ -121,8 +160,8 @@ compose.desktop {
 
         nativeDistributions {
             targetFormats(TargetFormat.Msi, TargetFormat.Exe)
-            packageName = "Xuper"
-            packageVersion = jpackageVersion
+            packageName = auditPackageName ?: "Xuper"
+            packageVersion = auditPackageVersion ?: jpackageVersion
             description = "Xuper — cliente limpio de TV y VOD"
             vendor = "XuperClean"
 
@@ -131,8 +170,8 @@ compose.desktop {
 
             windows {
                 iconFile.set(project.file("icons/xuper.ico"))
-                menuGroup = "Xuper"
-                shortcut = true
+                menuGroup = auditMenuGroup ?: "Xuper"
+                shortcut = auditShortcut ?: true
                 // Sin selector: jpackage instala en %LOCALAPPDATA%\Xuper sin admin.
                 dirChooser = false
                 perUserInstall = true

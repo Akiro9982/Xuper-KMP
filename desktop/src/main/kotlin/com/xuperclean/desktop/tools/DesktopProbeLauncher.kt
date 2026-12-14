@@ -20,7 +20,7 @@ import java.io.File
  * aparecen en pantalla ni roban el foco, así que el usuario puede seguir usando su
  * equipo mientras se ejecutan las pruebas.
  *
- * Uso: `gradlew :desktop:fullscreenProbe [-Plegacy]`.
+ * Uso: `gradlew :desktop:fullscreenProbe [-Plegacy]` y `gradlew :desktop:playerProbe`.
  */
 private const val DESKTOP_ALL_ACCESS = 0x000F01FF
 private const val INFINITE = 0xFFFFFFFF.toInt()
@@ -40,6 +40,15 @@ private interface User32Desktop : Library {
 
 fun main(args: Array<String>) {
     val legacy = args.contains("--legacy")
+    val player = args.contains("--player")
+    val update = args.contains("--update")
+    val propios = setOf("--legacy", "--player", "--update")
+    val extra = args.filter { it !in propios }
+    val sonda = when {
+        player -> "com.xuperclean.desktop.tools.PlayerProbeKt"
+        update -> "com.xuperclean.desktop.tools.UpdateProbeKt"
+        else -> "com.xuperclean.desktop.tools.FullscreenProbeKt"
+    }
     val user32 = Native.load("user32", User32Desktop::class.java)
     val nombre = "XuperProbe-${ProcessHandle.current().pid()}-${System.currentTimeMillis() % 100000}"
     val escritorio = user32.CreateDesktopW(WString(nombre), null, null, 0, DESKTOP_ALL_ACCESS, null)
@@ -60,9 +69,10 @@ fun main(args: Array<String>) {
         append("-Dfile.encoding=UTF-8 ")
         append("--enable-native-access=ALL-UNNAMED ")
         append("-cp \"").append(classpath).append("\" ")
-        append("com.xuperclean.desktop.tools.FullscreenProbeKt ")
+        append(sonda).append(" ")
         append("--report=\"").append(reporte.absolutePath).append("\" ")
         if (legacy) append("--legacy")
+        extra.forEach { append(' ').append(it) }
     }
 
     val si = WinBase.STARTUPINFO().apply {

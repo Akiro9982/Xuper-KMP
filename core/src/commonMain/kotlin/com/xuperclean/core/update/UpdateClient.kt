@@ -12,14 +12,22 @@ import kotlinx.serialization.json.Json
  * `desktop-v0.2.0`). La app sólo mira las etiquetas de su canal, así que un arreglo
  * exclusivo de móvil no se ofrece como actualización en escritorio ni en TV.
  */
+/**
+ * Consulta de actualizaciones. `UpdateClient` es la implementación real; la interfaz
+ * permite inyectar una falsa en las pruebas del flujo descarga → instalar.
+ */
+public fun interface UpdateChecker {
+    public suspend fun check(channel: UpdateChannel, current: AppVersion): UpdateCheck
+}
+
 public class UpdateClient(
     private val http: HttpEngine,
     private val repository: String = UpdateConfig.repository,
     private val apiBase: String = UpdateConfig.apiBase,
     private val userAgent: String = UpdateConfig.userAgent,
-) {
+) : UpdateChecker {
 
-    public suspend fun check(channel: UpdateChannel, current: AppVersion): UpdateCheck {
+    override suspend fun check(channel: UpdateChannel, current: AppVersion): UpdateCheck {
         val release = fetchReleases()
             .asSequence()
             .filter { !it.draft && !it.prerelease }

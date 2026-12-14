@@ -155,9 +155,9 @@ private fun Estado(controller: UpdateController, estado: UpdateState, onExit: ()
             Changelog(estado.update, "Changelog de ${estado.update.version.name}")
             if (AppUpdates.puedeInstalar) {
                 Button(
-                    onClick = { controller.downloadAndInstall() },
+                    onClick = { controller.download() },
                     modifier = Modifier.fillMaxWidth(),
-                ) { Text("Descargar e instalar") }
+                ) { Text("Descargar actualización") }
             } else {
                 Text(
                     "Estás ejecutando Xuper en modo desarrollo. La instalación automática solo está " +
@@ -190,11 +190,15 @@ private fun Estado(controller: UpdateController, estado: UpdateState, onExit: ()
         }
 
         is UpdateState.Ready -> {
-            Text("Descarga verificada. Lista para instalar.", style = MaterialTheme.typography.bodyMedium)
+            Text(
+                "Descarga verificada. Al instalar, Xuper se cerrará para que el MSI pueda " +
+                    "reemplazarlo y se volverá a abrir solo.",
+                style = MaterialTheme.typography.bodyMedium,
+            )
             Button(
                 onClick = { controller.installDownloaded() },
                 modifier = Modifier.fillMaxWidth(),
-            ) { Text("Instalar") }
+            ) { Text("Instalar y cerrar Xuper") }
         }
 
         is UpdateState.Installing -> Row(verticalAlignment = Alignment.CenterVertically) {
@@ -204,13 +208,15 @@ private fun Estado(controller: UpdateController, estado: UpdateState, onExit: ()
         }
 
         is UpdateState.InstallLaunched -> {
+            // El script ya está listo y espera el cierre: se cierra la app para que
+            // el MSI pueda reemplazarla. No se deja una consola esperando.
+            LaunchedEffect(estado) { onExit() }
             Text(
-                "La actualización se aplicará cuando cierres Xuper y la app se volverá a abrir sola. " +
-                    "Si Windows muestra un aviso de seguridad, confirma que el instalador es de Xuper.",
+                "Instalando ${estado.update.version.name}… Xuper se cerrará y se volverá a abrir solo.",
                 style = MaterialTheme.typography.bodyMedium,
             )
             Button(onClick = onExit, modifier = Modifier.fillMaxWidth()) {
-                Text("Cerrar Xuper y actualizar")
+                Text("Cerrar Xuper ahora")
             }
         }
 
@@ -232,7 +238,7 @@ private fun Estado(controller: UpdateController, estado: UpdateState, onExit: ()
             }
             if (estado.update != null && AppUpdates.puedeInstalar) {
                 OutlinedButton(
-                    onClick = { controller.downloadAndInstall() },
+                    onClick = { controller.download() },
                     modifier = Modifier.fillMaxWidth(),
                 ) { Text("Reintentar descarga") }
             }
