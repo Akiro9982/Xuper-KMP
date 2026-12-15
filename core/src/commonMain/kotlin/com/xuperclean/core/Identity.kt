@@ -19,6 +19,13 @@ public data class PortalIdentity(
     public val openNum: Int = 0,
     public val userId: String = "",
     public val userToken: String = "",
+    /**
+     * Host contra el que se registró este terminal (huella del grupo de portal).
+     * Vacío en identidades guardadas antes de este campo. Si el perfil remoto cambia
+     * de grupo (p. ej. móvil 5.2 retirado → clásico), la identidad no sirve en el
+     * portal nuevo y hay que registrar otra vez (ver NexusPortal).
+     */
+    public val registrationHost: String = "",
 ) {
     public val registered: Boolean get() = snToken.isNotEmpty()
 }

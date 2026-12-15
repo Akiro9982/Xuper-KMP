@@ -59,7 +59,23 @@ public data class PortalProfile(
         sysVersion?.takeIf { it.isNotBlank() }?.let { config.sysVersion = it }
         registrationKey?.takeIf { it.isNotBlank() }?.let { config.registrationKey = it }
         registrationHost?.takeIf { it.isNotBlank() }?.let { config.registrationHost = it }
-        if (hosts.isNotEmpty()) config.portalHosts = hosts
+        if (hosts.isNotEmpty()) {
+            config.portalHosts = hosts
+            // Sin host de registro explícito, el registro (v3/snToken) va al host del portal:
+            // son el mismo servicio y un perfil clásico/móvil los comparte. Antes el registro
+            // conservaba el build viejo (p. ej. 60291) y moría con portal200001 antes de que
+            // la recuperación de la sesión pudiera sondear nada.
+            if (registrationHost.isNullOrBlank()) config.registrationHost = hosts.first()
+        }
+        // El registro declara el MISMO build/app que la sesión (mismo cliente): si el perfil
+        // rota build/appId/spkg/sys, también rotan los del registro. Sin esto, una instalación
+        // nueva nunca llega a registrarse tras una rotación (snToken sale con el build retirado).
+        appId?.takeIf { it.isNotBlank() }?.let { config.registrationAppId = it }
+        // Ojo: el registro pone este valor en la cabecera apkVer, así que manda `apkVer`
+        // (en el portal clásico cabecera y cuerpo difieren: 43404 frente a 49902).
+        (apkVer ?: apkVersion)?.takeIf { it.isNotBlank() }?.let { config.registrationApkVersion = it }
+        spkgVer?.takeIf { it.isNotBlank() }?.let { config.registrationSpkgVer = it }
+        sysVersion?.takeIf { it.isNotBlank() }?.let { config.registrationSysVersion = it }
         liveColumnId?.takeIf { it > 0 }?.let { config.liveColumnId = it }
         liveTreeColumnId?.takeIf { it > 0 }?.let { config.liveTreeColumnId = it }
         vodRootColumnId?.takeIf { it > 0 }?.let { config.vodRootColumnId = it }

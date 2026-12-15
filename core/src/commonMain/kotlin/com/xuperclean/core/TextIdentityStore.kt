@@ -27,6 +27,7 @@ public class TextIdentityStore(
             openNum = campos["openNum"]?.toIntOrNull() ?: 0,
             userId = campos["userId"].orEmpty(),
             userToken = campos["userToken"].orEmpty(),
+            registrationHost = campos["registrationHost"].orEmpty(),
         )
     }
 
@@ -40,6 +41,7 @@ public class TextIdentityStore(
                 append(",\"openNum\":").append(identity.openNum)
                 append(",\"userId\":\"").append(identity.userId).append('"')
                 append(",\"userToken\":\"").append(identity.userToken).append('"')
+                append(",\"registrationHost\":\"").append(identity.registrationHost).append('"')
                 append('}')
             },
         )

@@ -32,6 +32,25 @@ class PerfilRemotoTest {
     }
 
     @Test
+    fun elPerfilClasicoSincronizaElRegistro() {
+        // El registro (v3/snToken) declara el mismo build/app que la sesión: la cabecera
+        // apkVer del registro es `apkVer` (43404), NO el apkVersion del cuerpo (49902).
+        val config = XuperConfig(sn = "x")
+        val perfil = PortalProfile.parse(
+            """{"apkVer":"43404","apkVersion":"49902","portalKey":"aaaa","appId":"com.android.msandroid","spkgVer":"sp","sysVersion":"sy","hosts":["brkhzs.udigkkrc.com"]}""",
+        )!!
+        perfil.applyTo(config)
+        assertEquals("43404", config.apkVerHeader)
+        assertEquals("49902", config.apkVersion)
+        assertEquals("43404", config.registrationApkVersion)
+        assertEquals("com.android.msandroid", config.registrationAppId)
+        assertEquals("sp", config.registrationSpkgVer)
+        assertEquals("sy", config.registrationSysVersion)
+        // Sin registrationHost explícito, el registro va al primer host del perfil.
+        assertEquals("brkhzs.udigkkrc.com", config.registrationHost)
+    }
+
+    @Test
     fun elPerfilVacioNoPisaNada() {
         val config = XuperConfig(sn = "x")
         val antes = config.portalKey to config.apkVerHeader

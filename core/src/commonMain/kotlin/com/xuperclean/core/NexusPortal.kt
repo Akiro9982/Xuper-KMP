@@ -39,7 +39,16 @@ public class NexusPortal(
     /** Igual que [ensureRegistered] pero sin tomar el mutex (para renovar la sesión). */
     private suspend fun ensureRegisteredLocked(): PortalIdentity {
         val actual = identity ?: (store.load() ?: IdentityFactory.fresh()).also { identity = it }
-        if (actual.registered) {
+        // La identidad solo sirve en el grupo de portal contra el que se registró.
+        // Si el perfil remoto cambió de host de registro (p. ej. el móvil 5.2 fue
+        // retirado y el perfil pasa al clásico), el sn/snToken viejos no existen en
+        // el portal nuevo: se registra un terminal nuevo conservando mac/androidId.
+        // Las identidades antiguas sin huella se tratan como de otro grupo: se
+        // re-registran una vez y quedan marcadas con el host vigente.
+        val registradaEnEsteHost = actual.registered &&
+            actual.registrationHost.isNotEmpty() &&
+            actual.registrationHost == config.registrationHost
+        if (registradaEnEsteHost) {
             // Identidad ya guardada: se replica en la config para active/sondeos.
             config.sn = actual.sn
             config.snToken = actual.snToken
@@ -85,6 +94,7 @@ public class NexusPortal(
         val registrada = actual.copy(
             sn = sn, snToken = snToken, userId = userId, userToken = userToken,
             openNum = config.openNumInicial,
+            registrationHost = config.registrationHost,
         )
         // El SN y su token viven en la config: v8/active y los sondeos de build los exigen.
         config.sn = sn
