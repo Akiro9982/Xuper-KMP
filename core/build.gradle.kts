@@ -79,8 +79,11 @@ kotlin {
         defaultSourceSet {
             // El source set por defecto de esta compilación apuntaría a
             // src/jvmLiveTest; los tests live viven en src/liveTest.
+            // associateWith(testCompilation) ya aporta las clases y el classpath
+            // de jvmTest; no se puede (ni hace falta) declarar dependsOn del
+            // source set por defecto: Kotlin lo rechaza con «Invalid Dependency
+            // on Default Compilation Source Set».
             kotlin.srcDir("src/liveTest/kotlin")
-            dependsOn(testCompilation.defaultSourceSet)
         }
     }
     tasks.register<Test>("liveJvmTest") {
