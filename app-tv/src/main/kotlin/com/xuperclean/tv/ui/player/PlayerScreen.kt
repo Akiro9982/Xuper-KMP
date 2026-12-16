@@ -31,6 +31,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AspectRatio
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -44,6 +46,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -83,6 +86,7 @@ import com.xuperclean.tv.data.XuperRepository
 import com.xuperclean.tv.net.NetProvider
 import com.xuperclean.tv.ui.common.LoadingState
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /**
  * Qué reproducir: la resolución del stream es diferida al abrir el player (los tickets
@@ -130,9 +134,17 @@ sealed interface PlayerPayload {
  *
  * D-pad: centro = play/pausa · izquierda/derecha = ±10 s (solo VOD) · atrás = salir.
  */
-@OptIn(androidx.tv.material3.ExperimentalTvMaterial3Api::class)
+@OptIn(
+    androidx.tv.material3.ExperimentalTvMaterial3Api::class,
+    androidx.media3.common.util.UnstableApi::class,
+)
 @Composable
-fun PlayerScreen(payload: PlayerPayload, onClose: () -> Unit) {
+fun PlayerScreen(
+    payload: PlayerPayload,
+    onClose: () -> Unit,
+    /** Reproduce otro capítulo de la misma serie (anterior/siguiente del overlay). */
+    onCambiarEpisodio: (PlayerPayload.Episode) -> Unit,
+) {
     val context = LocalContext.current
     var resolviendo by remember(payload) { mutableStateOf(true) }
     var errorMsg by remember(payload) { mutableStateOf<String?>(null) }
@@ -179,7 +191,7 @@ fun PlayerScreen(payload: PlayerPayload, onClose: () -> Unit) {
     }
     var subtitulos by remember(payload) { mutableStateOf<List<SubtitleTrack>>(emptyList()) }
     var pistaSub by remember(payload) { mutableStateOf<String?>(null) }
-    var escalaSub by remember(payload) { mutableFloatStateOf(1f) }
+    var escalaSub by remember(payload) { mutableFloatStateOf(com.xuperclean.tv.data.WatchStore.subtitleScale) }
     var verAjustes by remember { mutableStateOf(false) }
     var playerView by remember { mutableStateOf<PlayerView?>(null) }
     var reanudarEn by remember(payload) { mutableLongStateOf(0L) }
@@ -189,6 +201,60 @@ fun PlayerScreen(payload: PlayerPayload, onClose: () -> Unit) {
         mutableStateOf<com.xuperclean.core.model.EpisodeInfo?>(null)
     }
     var ultimoGuardado by remember(payload) { mutableLongStateOf(0L) }
+
+    // Saltar de episodio dentro del reproductor (#feedback): índice plano de TODA la
+    // serie, construido de forma perezosa la primera vez que se pulsa anterior/siguiente
+    // y cacheado por serie (sobrevive a cada cambio de payload dentro de esta sesión).
+    val claveSerie = remember(payload) {
+        when (val k = payload) {
+            is PlayerPayload.Episode -> k.serieKey ?: k.asset.alias
+            is PlayerPayload.Vod -> k.asset.alias.takeIf { k.asset.isSeries }
+            is PlayerPayload.Live -> null
+        }
+    }
+    val esEpisodio = payload is PlayerPayload.Episode ||
+        (payload is PlayerPayload.Vod && payload.asset.isSeries)
+    var indiceSerie by remember(claveSerie) {
+        mutableStateOf<List<com.xuperclean.core.EpisodioSerie>?>(null)
+    }
+    var saltando by remember { mutableStateOf(false) }
+    val alcanceEpisodios = rememberCoroutineScope()
+
+    fun saltarEpisodio(delta: Int) {
+        if (!esEpisodio || saltando) return
+        val capituloActual = payload as? PlayerPayload.Episode
+        val ep = episodioActual ?: capituloActual?.episode
+        saltando = true
+        alcanceEpisodios.launch {
+            try {
+                val base = when (val k = payload) {
+                    is PlayerPayload.Episode -> k.asset
+                    is PlayerPayload.Vod -> k.asset
+                    is PlayerPayload.Live -> null
+                } ?: return@launch
+                val lista = indiceSerie
+                    ?: XuperRepository.episodiosSerie(base).also { indiceSerie = it }
+                val temporadaRef = capituloActual?.temporada
+                    ?: com.xuperclean.core.SeriesGrouping.seasonNumber(base.name)
+                val idx = com.xuperclean.core.indiceEpisodio(
+                    lista, ep?.contentId, temporadaRef, ep?.seriesNumber,
+                )
+                if (idx < 0) return@launch
+                val destino = lista.getOrNull(idx + delta) ?: return@launch
+                onCambiarEpisodio(
+                    PlayerPayload.Episode(
+                        asset = destino.season,
+                        episode = destino.episode,
+                        tituloSerie = capituloActual?.tituloSerie ?: payload.title,
+                        temporada = destino.temporada,
+                        serieKey = capituloActual?.serieKey ?: claveSerie,
+                    ),
+                )
+            } finally {
+                saltando = false
+            }
+        }
+    }
 
     /** Guarda el avance local (solo VOD, nunca live) (#8). */
     fun guardarProgreso(posMs: Long, durMs: Long) {
@@ -207,6 +273,7 @@ fun PlayerScreen(payload: PlayerPayload, onClose: () -> Unit) {
             type = if (asset.isSeries) "0" else "1",
             isSeries = asset.isSeries,
             posterUrl = asset.posterList.firstOrNull()?.fileUrl,
+            posterCandidatas = asset.posterList.filter { it.fileUrl != null }.take(8),
             episodeId = ep?.contentId,
             episodeNumber = ep?.seriesNumber,
             episodeName = ep?.name,
@@ -345,13 +412,19 @@ fun PlayerScreen(payload: PlayerPayload, onClose: () -> Unit) {
             )
             .setLoadControl(
                 DefaultLoadControl.Builder()
-                    // Buffer profundo: los CDN del portal entregan segmentos irregulares (#1).
-                    // 120 s en memoria: la banda gris del búfer se ve y hay margen ante cortes.
-                    .setBufferDurationsMs(15_000, 120_000, 2_500, 5_000)
+                    // Buffer acotado: los CDN del portal entregan segmentos irregulares (#1).
+                    // 60 s (antes 120 s) bastan ante cortes y recortan la RAM en boxes gama baja.
+                    .setBufferDurationsMs(15_000, 60_000, 2_500, 5_000)
                     .build()
             )
             .build()
             .apply {
+                // Tope de resolución: un box/TV gama baja no debe decodificar 4K aunque el
+                // manifiesto ofrezca variantes mayores (el panel no aprovecha más de 1080p aquí).
+                trackSelectionParameters =
+                    androidx.media3.common.TrackSelectionParameters.Builder()
+                        .setMaxVideoSize(1920, 1080)
+                        .build()
                 addListener(object : Player.Listener {
                     override fun onPlayerError(error: PlaybackException) {
                         // Corte de CDN: pasar a la siguiente fuente antes de rendirse.
@@ -486,7 +559,6 @@ fun PlayerScreen(payload: PlayerPayload, onClose: () -> Unit) {
             durationMs = player.duration.coerceAtLeast(0L)
             duracionActual = durationMs
             bufferedMs = player.bufferedPosition.coerceAtLeast(positionMs)
-            isPlaying = player.isPlaying
             if (!isLive && durationMs > 0 &&
                 kotlin.math.abs(positionMs - ultimoGuardado) >= 15_000
             ) {
@@ -494,6 +566,19 @@ fun PlayerScreen(payload: PlayerPayload, onClose: () -> Unit) {
                 guardarProgreso(positionMs, durationMs)
             }
         }
+    }
+
+    // `isPlaying` por listener, no por sondeo: el sondeo de 500 ms ya no invalida
+    // el árbol por este estado (solo cambia en play/pausa reales).
+    DisposableEffect(player) {
+        val listener = object : Player.Listener {
+            override fun onIsPlayingChanged(playing: Boolean) {
+                isPlaying = playing
+            }
+        }
+        player.addListener(listener)
+        isPlaying = player.isPlaying
+        onDispose { player.removeListener(listener) }
     }
 
     // Autoocultado durante la reproducción (también en directo). Al pausar, abrir
@@ -546,7 +631,11 @@ fun PlayerScreen(payload: PlayerPayload, onClose: () -> Unit) {
                     Key.DirectionUp -> {
                         if (!abierto || !isLive) {
                             showOverlay()
-                            zonaOverlay = ZonaOverlay.AJUSTES
+                            // Con episodios, la barra superior empieza en «anterior»:
+                            // izquierda/derecha recorren la fila entera.
+                            zonaOverlay =
+                                if (esEpisodio) ZonaOverlay.EP_ANTERIOR
+                                else ZonaOverlay.AJUSTES
                         }
                         true
                     }
@@ -562,7 +651,10 @@ fun PlayerScreen(payload: PlayerPayload, onClose: () -> Unit) {
                             if (durationMs > 0) player.seekTo(player.currentPosition - 10_000)
                         } else when (zonaOverlay) {
                             ZonaOverlay.AJUSTES -> zonaOverlay = ZonaOverlay.IMAGEN
-                            ZonaOverlay.IMAGEN -> Unit
+                            ZonaOverlay.IMAGEN ->
+                                if (esEpisodio) zonaOverlay = ZonaOverlay.EP_SIGUIENTE
+                            ZonaOverlay.EP_SIGUIENTE -> zonaOverlay = ZonaOverlay.EP_ANTERIOR
+                            ZonaOverlay.EP_ANTERIOR -> Unit
                             ZonaOverlay.PROGRESO ->
                                 if (durationMs > 0) player.seekTo(player.currentPosition - 10_000)
                         }
@@ -574,6 +666,8 @@ fun PlayerScreen(payload: PlayerPayload, onClose: () -> Unit) {
                             if (!isLive) zonaOverlay = ZonaOverlay.PROGRESO
                             if (durationMs > 0) player.seekTo(player.currentPosition + 10_000)
                         } else when (zonaOverlay) {
+                            ZonaOverlay.EP_ANTERIOR -> zonaOverlay = ZonaOverlay.EP_SIGUIENTE
+                            ZonaOverlay.EP_SIGUIENTE -> zonaOverlay = ZonaOverlay.IMAGEN
                             ZonaOverlay.IMAGEN -> zonaOverlay = ZonaOverlay.AJUSTES
                             ZonaOverlay.AJUSTES -> Unit
                             ZonaOverlay.PROGRESO ->
@@ -587,6 +681,8 @@ fun PlayerScreen(payload: PlayerPayload, onClose: () -> Unit) {
                             if (!isLive) zonaOverlay = ZonaOverlay.PROGRESO
                             if (player.isPlaying) player.pause() else player.play()
                         } else when (zonaOverlay) {
+                            ZonaOverlay.EP_ANTERIOR -> saltarEpisodio(-1)
+                            ZonaOverlay.EP_SIGUIENTE -> saltarEpisodio(1)
                             ZonaOverlay.AJUSTES -> verAjustes = true
                             ZonaOverlay.IMAGEN -> {
                                 val siguiente = ajusteImagen.siguiente()
@@ -623,7 +719,7 @@ fun PlayerScreen(payload: PlayerPayload, onClose: () -> Unit) {
                 modifier = Modifier.fillMaxSize(),
             )
         } else if (resolviendo) {
-            LoadingState(Modifier.align(Alignment.Center), "Conectando")
+            LoadingState(Modifier.align(Alignment.Center), "Conectando", compact = true)
         } else {
             Column(
                 Modifier.align(Alignment.Center),
@@ -641,6 +737,16 @@ fun PlayerScreen(payload: PlayerPayload, onClose: () -> Unit) {
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
+        }
+
+        // Índice de la serie en construcción (primera vez que se pulsa anterior/
+        // siguiente): se avisa para que el pulsamiento no parezca muerto.
+        if (saltando) {
+            LoadingState(
+                Modifier.align(Alignment.Center),
+                "Cambiando de episodio",
+                compact = true,
+            )
         }
 
         // Si el origen falla con la URL ya fijada, el PlayerView queda en negro: se avisa
@@ -699,6 +805,32 @@ fun PlayerScreen(payload: PlayerPayload, onClose: () -> Unit) {
                         modifier = Modifier.weight(1f),
                     )
                     Spacer(Modifier.width(16.dp))
+                    if (esEpisodio) {
+                        // «Anterior»/«siguiente» con foco visible; cruzan de temporada
+                        // sola: el índice es plano y está ordenado por temporada.
+                        BotonOverlay(
+                            enfocado = zonaOverlay == ZonaOverlay.EP_ANTERIOR,
+                            onClick = {
+                                zonaOverlay = ZonaOverlay.EP_ANTERIOR
+                                saltarEpisodio(-1)
+                            },
+                            icono = Icons.Filled.SkipPrevious,
+                            descripcion = "Episodio anterior",
+                            etiqueta = null,
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        BotonOverlay(
+                            enfocado = zonaOverlay == ZonaOverlay.EP_SIGUIENTE,
+                            onClick = {
+                                zonaOverlay = ZonaOverlay.EP_SIGUIENTE
+                                saltarEpisodio(1)
+                            },
+                            icono = Icons.Filled.SkipNext,
+                            descripcion = "Episodio siguiente",
+                            etiqueta = null,
+                        )
+                        Spacer(Modifier.width(10.dp))
+                    }
                     BotonOverlay(
                         enfocado = zonaOverlay == ZonaOverlay.IMAGEN,
                         onClick = {
@@ -739,35 +871,15 @@ fun PlayerScreen(payload: PlayerPayload, onClose: () -> Unit) {
                         color = MaterialTheme.colorScheme.error,
                     )
                 } else {
-                    BarraProgreso(
-                        fraccion = if (durationMs > 0) {
-                            positionMs.toFloat() / durationMs
-                        } else 0f,
-                        fraccionBuffer = if (durationMs > 0) {
-                            bufferedMs.toFloat() / durationMs
-                        } else 0f,
+                    // Los estados de progreso se leen dentro de esta sección (vía lambdas):
+                    // el sondeo de 500 ms solo recompone la barra, no todo el reproductor.
+                    PlayerProgressSection(
+                        positionMs = { positionMs },
+                        durationMs = { durationMs },
+                        bufferedMs = { bufferedMs },
+                        isPlaying = { isPlaying },
                         enfocada = zonaOverlay == ZonaOverlay.PROGRESO,
-                        modifier = Modifier.fillMaxWidth(),
                     )
-                    Spacer(Modifier.height(2.dp))
-                    Row(Modifier.fillMaxWidth()) {
-                        Text(
-                            "${formatTime(positionMs)} / " +
-                                if (durationMs > 0) formatTime(durationMs) else "--:--",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = Color.White.copy(alpha = 0.8f),
-                            modifier = Modifier.weight(1f),
-                        )
-                        Text(
-                            if (zonaOverlay == ZonaOverlay.PROGRESO) {
-                                if (isPlaying) "OK pausar · ◀ ▶ buscar · ↑ ajustes" else "OK reproducir · ◀ ▶ buscar"
-                            } else {
-                                "OK elegir · ↓ barra"
-                            },
-                            style = MaterialTheme.typography.labelSmall,
-                            color = Color.White.copy(alpha = 0.6f),
-                        )
-                    }
                 }
             }
         }
@@ -794,12 +906,54 @@ fun PlayerScreen(payload: PlayerPayload, onClose: () -> Unit) {
                 com.xuperclean.tv.data.WatchStore.audioLanguage = it
             },
             onSubtitulo = { pistaSub = it },
-            onEscala = { escalaSub = it },
+            onEscala = {
+                escalaSub = it
+                com.xuperclean.tv.data.WatchStore.subtitleScale = it
+            },
             onAjusteImagen = {
                 ajusteImagen = it
                 playerView?.aplicarImagen(it)
             },
             onDismiss = { verAjustes = false },
+        )
+    }
+}
+
+/** Barra + tiempos del overlay: lee los estados dentro para confinar la recomposición del sondeo. */
+@Composable
+private fun PlayerProgressSection(
+    positionMs: () -> Long,
+    durationMs: () -> Long,
+    bufferedMs: () -> Long,
+    isPlaying: () -> Boolean,
+    enfocada: Boolean,
+) {
+    val pos = positionMs()
+    val dur = durationMs()
+    val buf = bufferedMs()
+    val playing = isPlaying()
+    BarraProgreso(
+        fraccion = if (dur > 0) pos.toFloat() / dur else 0f,
+        fraccionBuffer = if (dur > 0) buf.toFloat() / dur else 0f,
+        enfocada = enfocada,
+        modifier = Modifier.fillMaxWidth(),
+    )
+    Spacer(Modifier.height(2.dp))
+    Row(Modifier.fillMaxWidth()) {
+        Text(
+            "${formatTime(pos)} / " + if (dur > 0) formatTime(dur) else "--:--",
+            style = MaterialTheme.typography.labelMedium,
+            color = Color.White.copy(alpha = 0.8f),
+            modifier = Modifier.weight(1f),
+        )
+        Text(
+            if (enfocada) {
+                if (playing) "OK pausar · ◀ ▶ buscar · ↑ ajustes" else "OK reproducir · ◀ ▶ buscar"
+            } else {
+                "OK elegir · ↓ barra"
+            },
+            style = MaterialTheme.typography.labelSmall,
+            color = Color.White.copy(alpha = 0.6f),
         )
     }
 }
@@ -976,7 +1130,7 @@ private fun TvSettingsOverlay(
 }
 
 /** Zona del overlay que tiene el indicador de foco del mando. */
-private enum class ZonaOverlay { PROGRESO, IMAGEN, AJUSTES }
+private enum class ZonaOverlay { PROGRESO, IMAGEN, AJUSTES, EP_ANTERIOR, EP_SIGUIENTE }
 
 /** Modos de encuadre del vídeo, de los habituales en un reproductor. */
 private enum class AjusteImagen(val etiqueta: String) {
@@ -990,6 +1144,7 @@ private enum class AjusteImagen(val etiqueta: String) {
 }
 
 /** Aplica el encuadre al PlayerView (incluido el formato forzado 16:9 / 4:3). */
+@OptIn(androidx.media3.common.util.UnstableApi::class)
 private fun PlayerView.aplicarImagen(modo: AjusteImagen) {
     resizeMode = when (modo) {
         AjusteImagen.AJUSTAR,

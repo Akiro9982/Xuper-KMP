@@ -10,12 +10,14 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
@@ -29,9 +31,13 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -41,13 +47,19 @@ import androidx.compose.ui.unit.dp
 import com.xuperclean.core.SeasonEntry
 import com.xuperclean.core.SeasonEpisode
 import com.xuperclean.core.SeriesGrouping
+import com.xuperclean.core.WatchHistory
+import com.xuperclean.core.WatchProgress
 import com.xuperclean.core.model.VodAsset
+import com.xuperclean.core.model.tituloLimpio
+import com.xuperclean.core.ui.textoErrorAmable
+import com.xuperclean.desktop.data.DesktopWatchStore
 import com.xuperclean.desktop.data.XuperRepository
 import com.xuperclean.desktop.ui.CatalogHeader
-import com.xuperclean.desktop.ui.common.EmptyState
+import androidx.compose.ui.draw.clip
+import com.xuperclean.desktop.ui.common.ErrorState
 import com.xuperclean.desktop.ui.common.LoadingState
 import com.xuperclean.desktop.ui.common.PosterImage
-import com.xuperclean.desktop.ui.common.UiState
+import com.xuperclean.core.ui.UiState
 import com.xuperclean.desktop.ui.common.rememberAsync
 import com.xuperclean.desktop.ui.player.PlayerPayload
 
@@ -63,28 +75,77 @@ fun DetailScreen(
     onBack: () -> Unit,
     onPlay: (PlayerPayload) -> Unit,
     onOpenAsset: (VodAsset) -> Unit,
+    /**
+     * Temporada jugada dentro del reproductor (contentId de su asset): al saltar
+     * episodios y cruzar de temporada, al volver la ficha se coloca en la que se
+     * estaba viendo, no en la que se abrió (#3 de la ronda de feedback).
+     */
+    jugadaTemporadaId: String? = null,
 ) {
-    var actual by remember(asset.contentId) { mutableStateOf(asset) }
-    val isSeries = actual.isSeries
-    val type = if (isSeries) "0" else "1"
+    // La temporada elegida se guarda por id: al abrir el reproductor la ficha sale de
+    // la composición y con un `remember` simple se perdía, así que al volver se caía a
+    // T1. Con el id guardable se vuelve a la misma temporada en la que estaba.
+    var temporadaSelId by rememberSaveable(asset.contentId) { mutableStateOf(asset.contentId) }
 
     // Temporadas hermanas: el portal las devuelve como assets sueltos en la búsqueda.
     // Cada temporada puede estar publicada dos veces (original y doblada); la ficha
     // muestra una sola, con los episodios de ambas.
-    val estadoTemporadas = rememberAsync("seasons-${asset.contentId}") {
+    val estadoTemporadas = rememberAsync("seasons-${asset.contentId}", inicial = {
+        if (asset.isSeries) XuperRepository.seasonsForCachedPeek(asset) else null
+    }) {
         if (asset.isSeries) XuperRepository.seasonsFor(asset) else emptyList()
     }
     val temporadas = (estadoTemporadas as? UiState.Ready)?.value.orEmpty()
 
-    when (val state = rememberAsync("detail-${actual.contentId}") {
+    // La temporada jugada en el reproductor manda sobre la abierta: se aplica una
+    // sola vez por jugada, así una selección manual posterior no se pisa.
+    var jugadaAplicada by rememberSaveable(asset.contentId) { mutableStateOf<String?>(null) }
+    LaunchedEffect(jugadaTemporadaId, estadoTemporadas) {
+        val id = jugadaTemporadaId ?: return@LaunchedEffect
+        if (id == jugadaAplicada) return@LaunchedEffect
+        val mia = id == asset.contentId || temporadas.any { e ->
+            e.asset.contentId == id || e.variantes.any { v -> v.contentId == id }
+        }
+        if (mia) {
+            temporadaSelId = id
+            jugadaAplicada = id
+        }
+    }
+
+    // La temporada real: la entrada guardada (o alguna de sus copias); el asset
+    // original mientras las temporadas aún no se conocen.
+    val actual = remember(asset, temporadas, temporadaSelId) {
+        val sel = temporadas.firstOrNull { entrada ->
+            entrada.asset.contentId == temporadaSelId ||
+                entrada.variantes.any { it.contentId == temporadaSelId }
+        }
+        sel?.asset ?: asset
+    }
+    val isSeries = actual.isSeries
+    val type = if (isSeries) "0" else "1"
+
+    // Contador de reintentos: al cambiar, la clave de rememberAsync recarga la ficha.
+    var intento by remember { mutableIntStateOf(0) }
+    when (val state = rememberAsync(
+        "detail-${actual.contentId}-$intento",
+        inicial = { XuperRepository.itemDataCachedPeek(actual.contentId, type) },
+    ) {
         XuperRepository.itemData(actual.contentId, type)
     }) {
         is UiState.Loading -> LoadingState(Modifier.fillMaxSize(), "Cargando ficha")
-        is UiState.Error -> EmptyState("No se pudo cargar la ficha:\n${state.message}", Modifier.fillMaxSize())
+        is UiState.Error -> ErrorState(
+            mensaje = textoErrorAmable(state.message),
+            onReintentar = { intento++ },
+            modifier = Modifier.fillMaxSize(),
+        )
         is UiState.Ready -> {
             val full = state.value
-            val data = full.toVodAsset().let { base ->
-                if (base.posterList.isEmpty()) base.copy(posterList = asset.posterList) else base
+            // Memoizado: `toVodAsset()` crea una instancia nueva en cada recomposición
+            // y rompía el skip de los hijos que reciben el asset.
+            val data = remember(full, asset.posterList) {
+                full.toVodAsset().let { base ->
+                    if (base.posterList.isEmpty()) base.copy(posterList = asset.posterList) else base
+                }
             }
             // Copias de la temporada abierta: la propia entrada del grupo y sus variantes.
             val copias = remember(temporadas, actual.contentId) {
@@ -110,7 +171,7 @@ fun DetailScreen(
                 episodios = episodios,
                 isSeries = isSeries,
                 temporadas = temporadas,
-                onSelectSeason = { actual = it },
+                onSelectSeason = { temporadaSelId = it.contentId },
                 onBack = onBack,
                 onPlay = onPlay,
                 onOpenAsset = onOpenAsset,
@@ -170,12 +231,22 @@ private fun DetailContent(
             },
         )
     }
+    // Progreso por episodio en una sola lectura del historial: avance, «visto» y «siguiente».
+    val progresoEps = remember(episodios) {
+        if (isSeries) DesktopWatchStore.porEpisodio() else emptyMap()
+    }
+    val siguienteId = remember(episodios, progresoEps) {
+        WatchHistory.siguienteSinVer(episodios.map { it.episode.contentId }, progresoEps)
+    }
+    // Scroll guardable: volver del reproductor devuelve a la misma posición.
+    val listState = rememberLazyListState()
     LazyColumn(
+        state = listState,
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        item("header") {
+        item("header", contentType = "detail-header") {
             Box(
                 Modifier
                     .fillMaxWidth()
@@ -236,8 +307,20 @@ private fun DetailContent(
             }
         }
 
+        // Sinopsis junto al hero, antes de temporadas y episodios.
+        val sinopsis = asset.description
+        if (!sinopsis.isNullOrEmpty()) {
+            item("sinopsis", contentType = "synopsis") {
+                Column(Modifier.padding(horizontal = 32.dp)) {
+                    Text("Sinopsis", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
+                    Spacer(Modifier.height(6.dp))
+                    Text(sinopsis, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        }
+
         if (isSeries && temporadas.size > 1) {
-            item("temporadas") {
+            item("temporadas", contentType = "seasons-row") {
                 Column {
                     Text(
                         "Temporadas",
@@ -249,7 +332,7 @@ private fun DetailContent(
                         contentPadding = PaddingValues(horizontal = 32.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        items(temporadas, key = { it.asset.contentId }) { temporada ->
+                        items(temporadas, key = { it.asset.contentId }, contentType = { "season-chip" }) { temporada ->
                             FilterChip(
                                 selected = temporada.number == (temporadaActual ?: 1),
                                 onClick = { onSelectSeason(temporada.asset) },
@@ -261,19 +344,9 @@ private fun DetailContent(
             }
         }
 
-        val sinopsis = asset.description
-        if (!sinopsis.isNullOrEmpty()) {
-            item("sinopsis") {
-                Column(Modifier.padding(horizontal = 32.dp)) {
-                    Text("Sinopsis", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
-                    Spacer(Modifier.height(6.dp))
-                    Text(sinopsis, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            }
-        }
 
         if (isSeries && episodios.isNotEmpty()) {
-            item("episodes-header") {
+            item("episodes-header", contentType = "section-header") {
                 Row(
                     Modifier
                         .fillMaxWidth()
@@ -293,22 +366,33 @@ private fun DetailContent(
                     )
                 }
             }
-            item("episodes") {
-                EpisodeGrid(episodios) { indice, ep -> EpisodeCard(ep, indice, reproducir) }
+            item("episodes", contentType = "episodes") {
+                EpisodeGrid(episodios) { indice, ep ->
+                    EpisodeCard(
+                        ep,
+                        indice,
+                        reproducir,
+                        progreso = progresoEps[ep.episode.contentId],
+                        esSiguiente = ep.episode.contentId == siguienteId,
+                    )
+                }
             }
         }
 
-        item("relacionados") { RelatedSection(asset, onOpenAsset) }
+        item("relacionados", contentType = "related-row") { RelatedSection(asset, onOpenAsset) }
     }
 }
 
 @Composable
 private fun MetaLine(asset: VodAsset) {
-    val partes = buildList {
-        asset.score?.let { add("%.1f".format(it)) }
-        asset.releaseTime?.take(4)?.let { add(it) }
-        asset.duration?.takeIf { it.isNotBlank() }?.let { add(it) }
-        asset.originalCountry?.let { add(it) }
+    // Formatear una sola vez por asset (la línea se recompone con el scroll).
+    val partes = remember(asset) {
+        buildList {
+            asset.score?.let { add("%.1f".format(it)) }
+            asset.releaseTime?.take(4)?.let { add(it) }
+            asset.duration?.takeIf { it.isNotBlank() }?.let { add(it) }
+            asset.originalCountry?.let { add(it) }
+        }
     }
     if (partes.isNotEmpty()) {
         Text(
@@ -350,16 +434,22 @@ private fun EpisodeGrid(
 }
 
 /**
- * Tarjeta de episodio: el portal solo da un número fiable (`seriesNumber`) y un nombre
- * crudo tipo `Serie T1_1`; se muestra únicamente «Episodio N».
+ * Tarjeta de episodio: número fiable (`seriesNumber`); título solo si el portal trae
+ * uno limpio (`tituloLimpio`). Barrita de avance si hay progreso; «Visto» si está
+ * terminado y chip «Siguiente» en el primer episodio sin ver.
  */
 @Composable
 private fun EpisodeCard(
     ep: SeasonEpisode,
     indice: Int,
     onPlay: (PlayerPayload) -> Unit,
+    progreso: WatchProgress? = null,
+    esSiguiente: Boolean = false,
 ) {
     val numero = ep.episode.seriesNumber?.takeIf { it > 0 } ?: indice
+    val titulo = ep.episode.tituloLimpio
+    val visto = WatchHistory.isWatched(progreso)
+    val fraccion = progreso?.fraction?.toFloat()?.coerceIn(0f, 1f) ?: 0f
     Card(
         onClick = { onPlay(PlayerPayload.Episode(ep.season, ep.episode)) },
         modifier = Modifier
@@ -367,22 +457,65 @@ private fun EpisodeCard(
             .height(88.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
     ) {
-        Column(
-            Modifier
-                .fillMaxSize()
-                .padding(horizontal = 18.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.Center,
-        ) {
-            Text(
-                "Episodio",
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Text(
-                numero.toString(),
-                style = MaterialTheme.typography.titleLarge,
-                color = MaterialTheme.colorScheme.primary,
-            )
+        Box(Modifier.fillMaxSize()) {
+            Column(
+                Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 18.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.Center,
+            ) {
+                Text(
+                    if (titulo != null) "Episodio $numero" else "Episodio",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    titulo ?: numero.toString(),
+                    style = if (titulo != null) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge,
+                    color = MaterialTheme.colorScheme.primary,
+                    maxLines = 1,
+                )
+            }
+            when {
+                esSiguiente -> Box(
+                    Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(8.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(MaterialTheme.colorScheme.primary)
+                        .padding(horizontal = 8.dp, vertical = 3.dp),
+                ) {
+                    Text(
+                        "Siguiente",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onPrimary,
+                    )
+                }
+                visto -> Text(
+                    "Visto ✓",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(top = 12.dp, end = 12.dp),
+                )
+            }
+            if (fraccion > 0f && !visto) {
+                Box(
+                    Modifier
+                        .align(Alignment.BottomStart)
+                        .fillMaxWidth()
+                        .height(4.dp)
+                        .background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.25f)),
+                ) {
+                    Box(
+                        Modifier
+                            .fillMaxHeight()
+                            .fillMaxWidth(fraccion)
+                            .background(MaterialTheme.colorScheme.primary),
+                    )
+                }
+            }
         }
     }
 }
@@ -393,17 +526,19 @@ private fun RelatedSection(asset: VodAsset, onOpenAsset: (VodAsset) -> Unit) {
         XuperRepository.related(asset.contentId)
     }) {
         is UiState.Ready -> {
-            val items = state.value.searchItemList.flatMap { it.itemList }
-                .map { it.toVodAsset() }
-                .filter { it.contentId != asset.contentId }
-                .take(12)
+            val items = remember(state.value, asset.contentId) {
+                state.value.searchItemList.flatMap { it.itemList }
+                    .map { it.toVodAsset() }
+                    .filter { it.contentId != asset.contentId }
+                    .take(12)
+            }
             if (items.isNotEmpty()) {
                 CatalogHeader("Quizás te guste")
                 LazyRow(
                     contentPadding = PaddingValues(horizontal = 32.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    items(items, key = { it.contentId }) { rel ->
+                    items(items, key = { it.contentId }, contentType = { "related" }) { rel ->
                         Card(
                             onClick = { onOpenAsset(rel) },
                             modifier = Modifier.width(220.dp).height(124.dp),

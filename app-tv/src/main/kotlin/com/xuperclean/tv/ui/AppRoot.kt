@@ -36,6 +36,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -71,6 +74,54 @@ sealed class Tab(val label: String) {
     data object Explorar : Tab("Explorar")
     data object Ajustes : Tab("Ajustes")
 }
+
+private const val SEP_ASSET = "\u001F"
+
+/**
+ * Codifica lo imprescindible de un asset para reabrir su ficha tras la muerte del proceso:
+ * id, tipo (decide serie/película al recargar la ficha), título, alias y primer póster.
+ * El detalle completo se vuelve a pedir al portal con esos datos.
+ */
+internal fun encodeDetailAsset(asset: VodAsset): String = listOf(
+    asset.contentId,
+    asset.type.orEmpty(),
+    asset.programType.orEmpty(),
+    asset.name,
+    asset.alias.orEmpty(),
+    asset.posterList.firstOrNull()?.fileUrl.orEmpty(),
+).joinToString(SEP_ASSET)
+
+internal fun decodeDetailAsset(texto: String): VodAsset {
+    val p = texto.split(SEP_ASSET)
+    fun campo(i: Int): String = p.getOrElse(i) { "" }
+    val poster = campo(5).takeIf { it.isNotEmpty() }
+    return VodAsset(
+        contentId = campo(0),
+        name = campo(3),
+        type = campo(1).takeIf { it.isNotEmpty() },
+        programType = campo(2).takeIf { it.isNotEmpty() },
+        alias = campo(4).takeIf { it.isNotEmpty() },
+        posterList = if (poster != null) {
+            listOf(com.xuperclean.core.model.Poster(fileUrl = poster))
+        } else {
+            emptyList()
+        },
+    )
+}
+
+/**
+ * Pila guardable: solo sobreviven las fichas (con su asset mínimo). El reproductor no se
+ * restaura tras la muerte del proceso: sus URLs/tickets caducan y al volver se reabre
+ * desde la ficha, que es donde el usuario estaba.
+ */
+private val OverlayStackSaver = listSaver<androidx.compose.runtime.snapshots.SnapshotStateList<Overlay>, String>(
+    save = { stack -> stack.filterIsInstance<Overlay.Detail>().map { encodeDetailAsset(it.asset) } },
+    restore = { saved ->
+        val lista = mutableStateListOf<Overlay>()
+        saved.mapTo(lista) { Overlay.Detail(decodeDetailAsset(it)) }
+        lista
+    },
+)
 
 /** Pantallas de pila (por encima de las pestañas). */
 sealed interface Overlay {
@@ -117,6 +168,7 @@ private fun iconOf(tab: Tab) = when (tab) {
     Tab.Ajustes -> Icons.Filled.Settings
 }
 
+@OptIn(androidx.media3.common.util.UnstableApi::class)
 @Composable
 fun AppRoot() {
     // Escala de TV: se diseña sobre un lienzo virtual de 1024 dp de ancho (16:9).
@@ -136,8 +188,11 @@ fun AppRoot() {
 
 @Composable
 private fun TvContent() {
-    var tab by remember { mutableStateOf<Tab>(Tab.Destacados) }
-    val stack = remember { mutableStateListOf<Overlay>() }
+    // Pestaña y pila guardables: sobreviven al cambio de pestaña, a abrir un detalle
+    // e incluso a la muerte del proceso (la ficha se reconstruye con `OverlayStackSaver`).
+    var tabName by rememberSaveable { mutableStateOf(Tab.Destacados.label) }
+    val tab = TABS.firstOrNull { it.label == tabName } ?: Tab.Destacados
+    val stack = rememberSaveable(saver = OverlayStackSaver) { mutableStateListOf<Overlay>() }
     val updateState by AppUpdates.current.state.collectAsState()
 
     LaunchedEffect(Unit) { AppUpdates.current.checkIfIdle() }
@@ -154,19 +209,27 @@ private fun TvContent() {
      */
     fun irATab(destino: Tab) {
         stack.clear()
-        tab = destino
+        tabName = destino.label
     }
 
     BackHandler(enabled = stack.isNotEmpty()) { pop() }
 
     val overlay = stack.lastOrNull()
+    // El reproductor se SUPERPONE al contenido en vez de expulsarlo de la composición:
+    // con el vídeo abierto, la ficha/pestaña sigue compuesta debajo y su estado
+    // (temporada, foco, scroll, consultas) sobrevive tal cual; al cerrar no hay
+    // «re-apertura» ni re-solicitud de foco en el botón de reproducir (#3).
+    val base = stack.filterIsInstance<Overlay.Detail>().lastOrNull() ?: tab
+    val holder = rememberSaveableStateHolder()
 
-    if (overlay is Overlay.Player) {
-        // el reproductor es a pantalla completa, sin menú
-        PlayerScreen(payload = overlay.payload, onClose = { pop() })
-        return
+    // Temporada jugada en el reproductor: la ficha la sigue al saltar episodios y
+    // cruzar de temporada (#3).
+    var jugadaTemporadaId by rememberSaveable { mutableStateOf<String?>(null) }
+    fun registrarJugada(payload: PlayerPayload) {
+        (payload as? PlayerPayload.Episode)?.let { jugadaTemporadaId = it.asset.contentId }
     }
 
+    Box(Modifier.fillMaxSize()) {
     Row(Modifier.fillMaxSize()) {
         SideNav(
             tab = tab,
@@ -178,10 +241,21 @@ private fun TvContent() {
         // pósters, justo cuando el usuario percibe el cambio como «lento». El cambio
         // directo libera la pantalla anterior y cancela sus cargas de imagen.
         Box(Modifier.fillMaxSize()) {
-            when (val state = overlay ?: tab) {
+            // Cada destino conserva su estado guardable (scroll, consultas, foco) al
+            // salir y volver: el holder los apila por clave de pantalla.
+            val clavePantalla = when (val o = base) {
+                is Overlay.Detail -> "detail-${stack.lastIndexOf(o)}-${o.asset.contentId}"
+                else -> "tab-${tab.label}"
+            }
+            holder.SaveableStateProvider(clavePantalla) {
+            when (val state = base) {
                 is Overlay.Detail -> DetailScreen(
                     asset = state.asset,
-                    onPlay = { payload -> stack.add(Overlay.Player(payload)) },
+                    jugadaTemporadaId = jugadaTemporadaId,
+                    onPlay = { payload ->
+                        registrarJugada(payload)
+                        stack.add(Overlay.Player(payload))
+                    },
                     onOpenAsset = { a -> stack.add(Overlay.Detail(a)) },
                     onClose = { pop() },
                 )
@@ -189,8 +263,12 @@ private fun TvContent() {
                 Tab.Live -> LiveScreen(onOpenChannel = { payload -> stack.add(Overlay.Player(payload)) })
                 Tab.Destacados -> DestacadosScreen(
                     onOpenAsset = { a -> stack.add(Overlay.Detail(a)) },
-                    // «Continuar viendo» reanuda directamente el capítulo guardado (#8).
-                    onResume = { p -> stack.add(Overlay.Player(p.toPlayerPayload())) },
+                    // «Continuar viendo» abre la ficha del capítulo guardado: conserva la
+                    // selección de temporada del usuario (bug de la T1) y deja decidir
+                    // entre reanudar el episodio o elegir otro.
+                    onResume = { p -> stack.add(Overlay.Detail(p.toVodAsset())) },
+                    // Salida desde el error de portada: «Ir a TV en vivo» cambia de pestaña.
+                    alIrAVivo = { tabName = Tab.Live.label },
                 )
                 Tab.Pelicula -> CatalogScreen(kind = CatalogKind.Pelicula, onOpenAsset = { a -> stack.add(Overlay.Detail(a)) })
                 Tab.Series -> CatalogScreen(kind = CatalogKind.Series, onOpenAsset = { a -> stack.add(Overlay.Detail(a)) })
@@ -199,6 +277,24 @@ private fun TvContent() {
                 Tab.Explorar -> SearchScreen(onOpenAsset = { a -> stack.add(Overlay.Detail(a)) })
                 Tab.Ajustes -> SettingsScreen()
             }
+            }
+        }
+    }
+        if (overlay is Overlay.Player) {
+            // el reproductor es a pantalla completa, sin menú
+            PlayerScreen(
+                payload = overlay.payload,
+                onClose = { pop() },
+                onCambiarEpisodio = { nuevo ->
+                    // Sustituye el reproductor en la pila en vez de apilar otro: el payload
+                    // nuevo reinicia la resolución y el progreso del capítulo viejo se guarda
+                    // al soltar el reproductor anterior (DisposableEffect por payload).
+                    registrarJugada(nuevo)
+                    if (stack.lastOrNull() is Overlay.Player) {
+                        stack[stack.lastIndex] = Overlay.Player(nuevo)
+                    }
+                },
+            )
         }
     }
 }

@@ -107,7 +107,10 @@ object Diag {
         val ctx = aplicacion ?: return "?"
         return runCatching {
             val info = ctx.packageManager.getPackageInfo(ctx.packageName, 0)
-            "${info.versionName} (${info.longVersionCode})"
+            // longVersionCode es API 28+; en API 23-27 se usa versionCode.
+            val codigo = if (android.os.Build.VERSION.SDK_INT >= 28) info.longVersionCode
+            else info.versionCode.toLong()
+            "${info.versionName} ($codigo)"
         }.getOrDefault("?")
     }
 

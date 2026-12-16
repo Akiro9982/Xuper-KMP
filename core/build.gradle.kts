@@ -1,7 +1,10 @@
 plugins {
-    id("com.android.library")
-    id("org.jetbrains.kotlin.multiplatform")
-    id("org.jetbrains.kotlin.plugin.serialization")
+    alias(libs.plugins.android.library)
+    alias(libs.plugins.kotlin.multiplatform)
+    alias(libs.plugins.kotlin.serialization)
+    // La UI común (UiState, PosterImage) vive en sharedJvmMain y se compila con Compose.
+    alias(libs.plugins.kotlin.compose)
+    alias(libs.plugins.compose.multiplatform)
 }
 
 android {
@@ -29,21 +32,64 @@ kotlin {
     // El target jvm() y androidTarget comparten la misma fuente (jvmMain/commonMain).
 
     sourceSets {
+        // Fuente intermedia compartida por el target JVM (desktop) y el de Android:
+        // red (OkHttp va siempre en JVM) y repositorio. Los targets jvm() y
+        // androidTarget() NO comparten jvmMain en este proyecto (cada uno tiene sus
+        // propios actuals), así que el código común va aquí y ambos dependen de él.
+        val sharedJvmMain = create("sharedJvmMain") {
+            dependsOn(commonMain.get())
+            dependencies {
+                // 4.12.0: la versión que ya resuelven las apps Android vía media3/Coil;
+                // desktop declara 5.2.1 directa y la suya gana en la resolución.
+                api(libs.okhttp.android)
+                implementation(libs.compose.ui)
+                implementation(libs.compose.foundation)
+                // material3 de CMP va desfasado del resto de Compose (1.9.0 es la
+                // versión que ya usa desktop vía el plugin de Compose).
+                implementation(libs.compose.material3.cmp)
+                implementation(libs.coil.compose)
+            }
+        }
+        getByName("jvmMain").dependsOn(sharedJvmMain)
+        getByName("androidMain").dependsOn(sharedJvmMain)
         commonMain.dependencies {
-            implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.9.0")
-            implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.10.2")
+            implementation(libs.kotlinx.serialization.json)
+            implementation(libs.kotlinx.coroutines.core)
         }
         androidMain.dependencies {
             // FileProvider para entregar el APK al instalador del sistema.
-            implementation("androidx.core:core:1.18.0")
+            implementation(libs.androidx.core)
         }
         commonTest.dependencies {
             implementation(kotlin("test"))
-            implementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.10.2")
+            implementation(libs.kotlinx.coroutines.test)
         }
     }
 
     compilerOptions {
         freeCompilerArgs.add("-Xexpect-actual-classes")
+    }
+
+    // Tests contra el portal real (red): source set aparte para que la suite por
+    // defecto (:core:jvmTest y CI) pase sin red. Se corren con :core:liveJvmTest.
+    val jvmTarget = targets.getByName("jvm")
+    val testCompilation = jvmTarget.compilations.getByName("test")
+    val liveCompilation = jvmTarget.compilations.create("liveTest") {
+        associateWith(testCompilation)
+        defaultSourceSet {
+            // El source set por defecto de esta compilación apuntaría a
+            // src/jvmLiveTest; los tests live viven en src/liveTest.
+            kotlin.srcDir("src/liveTest/kotlin")
+            dependsOn(testCompilation.defaultSourceSet)
+        }
+    }
+    tasks.register<Test>("liveJvmTest") {
+        group = "verification"
+        description = "Tests contra el portal real (requieren red)"
+        testClassesDirs = liveCompilation.output.classesDirs
+        // Mismo classpath que jvmTest (incluye el launcher de JUnit Platform) + las clases live.
+        classpath = tasks.named<Test>("jvmTest").get().classpath +
+            files(liveCompilation.output.classesDirs)
+        useJUnit() // kotlin-test en JVM usa JUnit 4 en este proyecto
     }
 }

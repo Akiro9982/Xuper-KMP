@@ -1,0 +1,68 @@
+# Catálogo de versiones y dependencias (Fase 5 de la auditoría).
+# Una sola fuente para las cuatro builds: cambiar una versión aquí aplica a todo el proyecto.
+
+[versions]
+agp = "9.5.3"
+kotlin = "2.4.10"
+# Plugin/artefactos de Compose Multiplatform (desktop y UI común en core).
+compose-multiplatform = "1.12.2"
+# material3 de CMP va desfasado del resto de Compose (ver core/build.gradle.kts).
+compose-material3-cmp = "1.9.0"
+compose-bom = "2026.09.00"
+activity-compose = "1.13.0"
+tv-material = "1.1.0"
+media3 = "1.11.1"
+coil = "3.6.3"
+# Desktop declara OkHttp 5.2.1 directa y gana en su resolución; Android usa 4.12.0
+# (la que ya resolvía vía media3/Coil). El código compartido usa solo APIs 4.12.
+okhttp-android = "4.12.0"
+okhttp-desktop = "5.2.1"
+coroutines = "1.10.2"
+serialization-json = "1.9.0"
+androidx-core = "1.18.0"
+jna = "5.17.0"
+junit-ext = "1.3.0"
+ui-test-junit4 = "1.12.1"
+junit4 = "4.13.2"
+
+[libraries]
+androidx-activity-compose = { group = "androidx.activity", name = "activity-compose", version.ref = "activity-compose" }
+androidx-compose-bom = { group = "androidx.compose", name = "compose-bom", version.ref = "compose-bom" }
+androidx-compose-ui = { group = "androidx.compose.ui", name = "ui" }
+androidx-compose-ui-graphics = { group = "androidx.compose.ui", name = "ui-graphics" }
+androidx-compose-ui-test-junit4 = { group = "androidx.compose.ui", name = "ui-test-junit4", version.ref = "ui-test-junit4" }
+androidx-compose-ui-test-manifest = { group = "androidx.compose.ui", name = "ui-test-manifest" }
+androidx-compose-foundation = { group = "androidx.compose.foundation", name = "foundation" }
+androidx-compose-animation = { group = "androidx.compose.animation", name = "animation" }
+androidx-compose-material3 = { group = "androidx.compose.material3", name = "material3" }
+androidx-tv-material = { group = "androidx.tv", name = "tv-material", version.ref = "tv-material" }
+androidx-media3-exoplayer = { group = "androidx.media3", name = "media3-exoplayer", version.ref = "media3" }
+androidx-media3-exoplayer-hls = { group = "androidx.media3", name = "media3-exoplayer-hls", version.ref = "media3" }
+androidx-media3-datasource-okhttp = { group = "androidx.media3", name = "media3-datasource-okhttp", version.ref = "media3" }
+androidx-media3-ui = { group = "androidx.media3", name = "media3-ui", version.ref = "media3" }
+androidx-core = { group = "androidx.core", name = "core", version.ref = "androidx-core" }
+androidx-test-ext-junit = { group = "androidx.test.ext", name = "junit", version.ref = "junit-ext" }
+coil-compose = { group = "io.coil-kt.coil3", name = "coil-compose", version.ref = "coil" }
+coil-network-okhttp = { group = "io.coil-kt.coil3", name = "coil-network-okhttp", version.ref = "coil" }
+okhttp-android = { group = "com.squareup.okhttp3", name = "okhttp", version.ref = "okhttp-android" }
+okhttp-desktop = { group = "com.squareup.okhttp3", name = "okhttp", version.ref = "okhttp-desktop" }
+kotlinx-coroutines-core = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-core", version.ref = "coroutines" }
+kotlinx-coroutines-test = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-test", version.ref = "coroutines" }
+kotlinx-coroutines-swing = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-swing", version.ref = "coroutines" }
+kotlinx-serialization-json = { group = "org.jetbrains.kotlinx", name = "kotlinx-serialization-json", version.ref = "serialization-json" }
+jna-platform = { group = "net.java.dev.jna", name = "jna-platform", version.ref = "jna" }
+junit4 = { group = "junit", name = "junit", version.ref = "junit4" }
+# Artefactos CMP (UI común de core en sharedJvmMain).
+compose-ui = { group = "org.jetbrains.compose.ui", name = "ui", version.ref = "compose-multiplatform" }
+compose-foundation = { group = "org.jetbrains.compose.foundation", name = "foundation", version.ref = "compose-multiplatform" }
+compose-material3-cmp = { group = "org.jetbrains.compose.material3", name = "material3", version.ref = "compose-material3-cmp" }
+
+[plugins]
+android-application = { id = "com.android.application", version.ref = "agp" }
+android-library = { id = "com.android.library", version.ref = "agp" }
+kotlin-multiplatform = { id = "org.jetbrains.kotlin.multiplatform", version.ref = "kotlin" }
+kotlin-android = { id = "org.jetbrains.kotlin.android", version.ref = "kotlin" }
+kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }
+kotlin-compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }
+kotlin-serialization = { id = "org.jetbrains.kotlin.plugin.serialization", version.ref = "kotlin" }
+compose-multiplatform = { id = "org.jetbrains.compose", version.ref = "compose-multiplatform" }

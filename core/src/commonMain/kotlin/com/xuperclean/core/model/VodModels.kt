@@ -237,6 +237,28 @@ public data class SearchGroup(
     @SerialName("itemList") val itemList: List<SearchItem> = emptyList(),
 )
 
+/**
+ * Título de episodio «limpio» para mostrar en la tarjeta de episodio, si el portal
+ * lo trae. El nombre crudo habitual («Serie T1_1») no sirve: lleva el nombre de la
+ * serie, la temporada y el número. Se acepta solo si no parece crudo (sin guiones
+ * bajos ni dígitos); en caso contrario la tarjeta muestra «Episodio N».
+ */
+public val EpisodeInfo.tituloLimpio: String?
+    get() = name?.trim()?.takeIf { it.isNotBlank() && '_' !in it && it.none(Char::isDigit) }
+
+/**
+ * Asset destacado para la portada (hero): el primero con póster utilizable, nombre
+ * y algún metadato visible (sinopsis, nota o año). Si ninguno trae metadatos,
+ * el primero con póster; en último caso, el primero de la lista.
+ */
+public fun List<VodAsset>.heroDestacado(): VodAsset? =
+    firstOrNull { it.posterList.isNotEmpty() && it.name.isNotBlank() && esDestacable(it) }
+        ?: firstOrNull { it.posterList.isNotEmpty() && it.name.isNotBlank() }
+        ?: firstOrNull()
+
+private fun esDestacable(asset: VodAsset): Boolean =
+    !asset.description.isNullOrBlank() || asset.score != null || !asset.releaseTime.isNullOrBlank()
+
 @Serializable
 public data class SearchData(
     @SerialName("totalSize") val totalSize: Int = 0,

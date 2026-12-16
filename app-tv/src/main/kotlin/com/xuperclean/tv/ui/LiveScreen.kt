@@ -12,9 +12,11 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Search
@@ -23,9 +25,11 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -34,11 +38,14 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.FilterChip
 import androidx.tv.material3.Text as TvText
@@ -46,9 +53,12 @@ import androidx.tv.material3.Surface
 import coil3.compose.AsyncImage
 import com.xuperclean.core.model.Channel
 import com.xuperclean.tv.data.XuperRepository
+import androidx.compose.runtime.mutableIntStateOf
+import com.xuperclean.core.ui.textoErrorAmable
 import com.xuperclean.tv.ui.common.EmptyState
+import com.xuperclean.tv.ui.common.ErrorState
 import com.xuperclean.tv.ui.common.LoadingState
-import com.xuperclean.tv.ui.common.UiState
+import com.xuperclean.core.ui.UiState
 import com.xuperclean.tv.ui.common.rememberAsync
 import com.xuperclean.tv.ui.player.PlayerPayload
 import com.xuperclean.tv.ui.theme.tvCardColors
@@ -66,10 +76,26 @@ private fun normalizar(texto: String): String =
 @OptIn(androidx.tv.material3.ExperimentalTvMaterial3Api::class)
 @Composable
 fun LiveScreen(onOpenChannel: (PlayerPayload) -> Unit) {
-    var categoria by remember { mutableStateOf<Long?>(null) }
-    var busqueda by remember { mutableStateOf("") }
+    // Categoría, texto y canal enfocado guardables: salir al reproductor y volver
+    // devuelve la guía tal como estaba (antes se perdía todo).
+    var categoria by rememberSaveable { mutableStateOf<Long?>(null) }
+    // TextFieldValue para leer la selección: «izquierda» con el cursor al principio
+    // debe devolver el foco al panel lateral (mismo atrapamiento que en Explorar).
+    var campoTexto by rememberSaveable(stateSaver = TextFieldValue.Saver) {
+        mutableStateOf(TextFieldValue(""))
+    }
+    val busqueda = campoTexto.text
+    val focoManager = LocalFocusManager.current
+    var focoCanal by rememberSaveable { mutableStateOf<String?>(null) }
+    val campoFoco = remember { FocusRequester() }
+    LaunchedEffect(Unit) {
+        if (focoCanal == null) runCatching { campoFoco.requestFocus() }
+    }
+    val chipsState = rememberLazyListState()
     // Categorías reales del portal (#3): 38 en el árbol LIVE.
-    val categorias = rememberAsync("live-categories") { XuperRepository.liveCategories() }
+    // Contador de reintentos compartido por categorías y canales: recarga ambas claves.
+    var intento by remember { mutableIntStateOf(0) }
+    val categorias = rememberAsync("live-categories-$intento") { XuperRepository.liveCategories() }
     val listaCategorias = (categorias as? UiState.Ready)?.value.orEmpty()
 
     // Los chips NO se desmontan al cambiar de categoría: si desaparecen, el foco del
@@ -79,7 +105,7 @@ fun LiveScreen(onOpenChannel: (PlayerPayload) -> Unit) {
     val chipColors = tvChipColors()
     Column(Modifier.fillMaxSize()) {
         val nombreCat = listaCategorias.firstOrNull { it.id == categoria }?.name
-        val cargando = rememberAsync("live-channels-$categoria") {
+        val cargando = rememberAsync("live-channels-$categoria-$intento") {
             val id = categoria
             if (id == null) XuperRepository.liveChannels()
             else XuperRepository.liveChannelsPorColumna(id)
@@ -87,14 +113,19 @@ fun LiveScreen(onOpenChannel: (PlayerPayload) -> Unit) {
         val canales = (cargando as? UiState.Ready)?.value
         // Filtrado local inmediato: la guía completa ya está en memoria y no se vuelve
         // a consultar el portal por cada tecla.
-        val filtrados = remember(canales, busqueda) {
-            val q = normalizar(busqueda.trim())
-            if (q.isEmpty()) canales.orEmpty()
-            else canales.orEmpty().filter { c ->
-                normalizar(c.alias.orEmpty()).contains(q) ||
-                    normalizar(c.name).contains(q) ||
-                    c.channelNumber?.toString()?.contains(q) == true
+        // Índice normalizado una sola vez por carga: teclear no debe re-normalizar
+        // cada canal en cada tecla (en gama baja se notaba en el buscador del directo).
+        val indice = remember(canales) {
+            canales.orEmpty().map { c ->
+                c to (normalizar(c.alias.orEmpty()) + "\u0000" + normalizar(c.name))
             }
+        }
+        val filtrados = remember(indice, busqueda) {
+            val q = normalizar(busqueda.trim())
+            if (q.isEmpty()) indice.map { it.first }
+            else indice.filter { (c, nombre) ->
+                nombre.contains(q) || c.channelNumber?.toString()?.contains(q) == true
+            }.map { it.first }
         }
         CatalogHeader(
             when {
@@ -110,19 +141,26 @@ fun LiveScreen(onOpenChannel: (PlayerPayload) -> Unit) {
                 .fillMaxWidth()
                 .padding(horizontal = 32.dp, vertical = 2.dp)
                 .onPreviewKeyEvent { e ->
-                    // Desde el campo (o su icono de limpiar) bajar lleva a las categorías.
-                    if (e.type == KeyEventType.KeyDown && e.key == Key.DirectionDown) {
-                        runCatching { chipsFocus.requestFocus() }.isSuccess
-                    } else {
-                        false
+                    when {
+                        // Desde el campo (o su icono de limpiar) bajar lleva a las categorías.
+                        e.type == KeyEventType.KeyDown && e.key == Key.DirectionDown ->
+                            runCatching { chipsFocus.requestFocus() }.isSuccess
+                        // «Izquierda» con el cursor al principio sale al panel lateral;
+                        // a mitad de texto la tecla sigue moviendo el cursor.
+                        e.type == KeyEventType.KeyDown && e.key == Key.DirectionLeft &&
+                            campoTexto.selection.start == 0 -> {
+                            focoManager.moveFocus(FocusDirection.Left)
+                            true
+                        }
+                        else -> false
                     }
                 },
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             OutlinedTextField(
-                value = busqueda,
-                onValueChange = { busqueda = it },
+                value = campoTexto,
+                onValueChange = { campoTexto = it },
                 singleLine = true,
                 label = { Text("Buscar canal") },
                 leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
@@ -140,10 +178,12 @@ fun LiveScreen(onOpenChannel: (PlayerPayload) -> Unit) {
                 ),
                 modifier = Modifier
                     .weight(1f)
-                    .padding(bottom = 8.dp),
+                    .padding(bottom = 8.dp)
+                    .focusRequester(campoFoco),
             )
         }
         LazyRow(
+            state = chipsState,
             contentPadding = PaddingValues(horizontal = 32.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier
@@ -159,7 +199,7 @@ fun LiveScreen(onOpenChannel: (PlayerPayload) -> Unit) {
                     }
                 },
         ) {
-            item("all") {
+            item("all", contentType = "chip") {
                 FilterChip(
                     selected = categoria == null,
                     onClick = { categoria = null },
@@ -167,7 +207,7 @@ fun LiveScreen(onOpenChannel: (PlayerPayload) -> Unit) {
                     content = { TvText("Todos") },
                 )
             }
-            items(listaCategorias, key = { it.id }) { c ->
+            items(listaCategorias, key = { it.id }, contentType = { "chip" }) { c ->
                 FilterChip(
                     selected = categoria == c.id,
                     onClick = { categoria = c.id },
@@ -179,19 +219,27 @@ fun LiveScreen(onOpenChannel: (PlayerPayload) -> Unit) {
         Box(Modifier.fillMaxSize()) {
             when (val state = cargando) {
                 is UiState.Loading -> LoadingState(Modifier.fillMaxSize())
-                is UiState.Error -> EmptyState(
-                    "No se pudo cargar la guía:\n${state.message}",
-                    Modifier.fillMaxSize(),
+                is UiState.Error -> ErrorState(
+                    mensaje = textoErrorAmable(state.message),
+                    onReintentar = { intento++ },
+                    modifier = Modifier.fillMaxSize(),
                 )
                 is UiState.Ready -> if (filtrados.isEmpty()) {
                     EmptyState(
                         "No hay canales que coincidan con \"${busqueda.trim()}\".",
                         Modifier.fillMaxSize(),
+                        accion = "Buscar de nuevo",
+                        onAccion = {
+                            campoTexto = TextFieldValue("")
+                            runCatching { campoFoco.requestFocus() }
+                        },
                     )
                 } else {
                     ChannelGrid(
                         channels = filtrados,
                         gridFocus = gridFocus,
+                        focoObjetivo = focoCanal,
+                        onEnfocarCanal = { focoCanal = it },
                         onOpenChannel = onOpenChannel,
                     )
                 }
@@ -205,9 +253,22 @@ fun LiveScreen(onOpenChannel: (PlayerPayload) -> Unit) {
 private fun ChannelGrid(
     channels: List<Channel>,
     gridFocus: FocusRequester,
+    focoObjetivo: String?,
+    onEnfocarCanal: (String) -> Unit,
     onOpenChannel: (PlayerPayload) -> Unit,
 ) {
+    val gridState = rememberLazyGridState()
+    var focoPendiente by remember { mutableStateOf(true) }
+    val consumirFoco: () -> Boolean = {
+        if (focoPendiente) {
+            focoPendiente = false
+            true
+        } else {
+            false
+        }
+    }
     LazyVerticalGrid(
+        state = gridState,
         columns = GridCells.Adaptive(240.dp),
         contentPadding = PaddingValues(start = 32.dp, end = 32.dp, bottom = 24.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -216,8 +277,13 @@ private fun ChannelGrid(
             .fillMaxSize()
             .focusRequester(gridFocus),
     ) {
-        items(channels, key = { it.channelCode }) { channel ->
-            ChannelCard(channel) {
+        items(channels, key = { it.channelCode }, contentType = { "channel" }) { channel ->
+            ChannelCard(
+                channel = channel,
+                focoObjetivo = focoObjetivo,
+                consumirFoco = consumirFoco,
+                alEnfocar = onEnfocarCanal,
+            ) {
                 // La URL se resuelve al pulsar (los tickets caducan); el reproductor
                 // muestra "Conectando…" mientras tanto.
                 onOpenChannel(PlayerPayload.Live(channel))
@@ -227,16 +293,32 @@ private fun ChannelGrid(
 }
 
 @Composable
-private fun ChannelCard(channel: Channel, onClick: () -> Unit) {
+private fun ChannelCard(
+    channel: Channel,
+    focoObjetivo: String?,
+    consumirFoco: () -> Boolean,
+    alEnfocar: (String) -> Unit,
+    onClick: () -> Unit,
+) {
     // tv-material publica su propio LocalContentColor y material3.Text no lo lee: con el
     // contenedor de foco violeta el texto caería a negro y desaparecería.
     var enfocado by remember { mutableStateOf(false) }
+    val foco = remember { FocusRequester() }
+    LaunchedEffect(Unit) {
+        if (focoObjetivo == channel.channelCode && consumirFoco()) {
+            runCatching { foco.requestFocus() }
+        }
+    }
     Surface(
         onClick = onClick,
         modifier = Modifier
             .fillMaxWidth()
             .height(90.dp)
-            .onFocusChanged { enfocado = it.isFocused },
+            .focusRequester(foco)
+            .onFocusChanged {
+                enfocado = it.isFocused
+                if (it.isFocused) alEnfocar(channel.channelCode)
+            },
         colors = tvCardColors(),
         border = tvFocusBorder(),
     ) {

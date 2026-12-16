@@ -13,6 +13,7 @@ import java.util.concurrent.atomic.AtomicLong
  * progresivo la conexión dura toda la película: sin este contador no se puede saber si un
  * corte es de red (no llegan bytes) o del decodificador (llegan y no se pintan).
  */
+@OptIn(androidx.media3.common.util.UnstableApi::class)
 class ContadorDatos(
     private val base: DataSource,
     val bytes: AtomicLong,

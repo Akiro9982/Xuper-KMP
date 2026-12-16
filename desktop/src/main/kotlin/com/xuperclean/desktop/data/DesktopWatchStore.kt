@@ -38,9 +38,13 @@ object DesktopWatchStore {
 
     fun findEpisode(episodeId: String): WatchProgress? = WatchHistory.findEpisode(all(), episodeId)
 
+    /** Progreso de todos los episodios en una sola lectura (para la ficha de detalle). */
+    fun porEpisodio(): Map<String, WatchProgress> = WatchHistory.episodeProgress(all())
+
     // ------------------------------------------------- preferencias de reproducción
 
     private const val KEY_AUDIO = "audio_language"
+    private const val KEY_SUB_SCALE = "subtitle_scale"
 
     /**
      * Pista de audio elegida a mano para un título (-1 = automática).
@@ -65,6 +69,14 @@ object DesktopWatchStore {
         get() = prefs.get(KEY_AUDIO, com.xuperclean.core.AudioTracks.PREFERENCIA_POR_DEFECTO)
         set(value) {
             prefs.put(KEY_AUDIO, value)
+            runCatching { prefs.flush() }
+        }
+
+    /** Tamaño de subtítulos (escala 0.7–1.8 sobre la base del reproductor); se aplica al reproducir. */
+    var subtitleScale: Float
+        get() = prefs.get(KEY_SUB_SCALE, "1.0")?.toFloatOrNull()?.coerceIn(0.7f, 1.8f) ?: 1f
+        set(value) {
+            prefs.put(KEY_SUB_SCALE, value.coerceIn(0.7f, 1.8f).toString())
             runCatching { prefs.flush() }
         }
 

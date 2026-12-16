@@ -13,6 +13,8 @@ import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.filled.Replay10
 import androidx.compose.material.icons.filled.Forward10
+import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.onPointerEvent
@@ -20,6 +22,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.window.WindowPlacement
 import androidx.compose.ui.window.WindowState
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -59,6 +62,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -130,6 +134,8 @@ fun PlayerScreen(
     window: java.awt.Window,
     windowState: WindowState,
     onClose: () -> Unit,
+    /** Reproduce otro capítulo de la misma serie (anterior/siguiente de la barra). */
+    onCambiarEpisodio: (PlayerPayload.Episode) -> Unit,
 ) {
     var resolviendo by remember(payload) { mutableStateOf(true) }
     var errorMsg by remember(payload) { mutableStateOf<String?>(null) }
@@ -163,13 +169,61 @@ fun PlayerScreen(
     }
     var subtitulos by remember(payload) { mutableStateOf<List<SubtitleTrack>>(emptyList()) }
     var pistaSub by remember(payload) { mutableStateOf<String?>(null) }
-    var escalaSub by remember(payload) { mutableStateOf(1f) }
+    var escalaSub by remember(payload) { mutableStateOf(com.xuperclean.desktop.data.DesktopWatchStore.subtitleScale) }
     var verAjustes by remember { mutableStateOf(false) }
     var reanudarEn by remember(payload) { mutableStateOf(0.0) }
     var episodioActual by remember(payload) {
         mutableStateOf<com.xuperclean.core.model.EpisodeInfo?>(null)
     }
     var ultimoGuardado by remember(payload) { mutableStateOf(0.0) }
+
+    // Saltar de episodio dentro del reproductor: índice plano de TODA la serie,
+    // construido de forma perezosa la primera vez que se pulsa anterior/siguiente y
+    // cacheado por serie (sobrevive a cada cambio de payload en esta sesión).
+    val claveSerie = remember(payload) {
+        when (val k = payload) {
+            is PlayerPayload.Episode -> k.serieKey ?: k.asset.alias
+            is PlayerPayload.Vod -> k.asset.alias.takeIf { k.asset.isSeries }
+            is PlayerPayload.Live -> null
+        }
+    }
+    val esEpisodio = payload is PlayerPayload.Episode ||
+        (payload is PlayerPayload.Vod && payload.asset.isSeries)
+    var indiceSerie by remember(claveSerie) {
+        mutableStateOf<List<com.xuperclean.core.EpisodioSerie>?>(null)
+    }
+    val alcanceEpisodios = rememberCoroutineScope()
+
+    fun saltarEpisodio(delta: Int) {
+        if (!esEpisodio) return
+        val capituloActual = payload as? PlayerPayload.Episode
+        val ep = episodioActual ?: capituloActual?.episode
+        alcanceEpisodios.launch {
+            val base = when (val k = payload) {
+                is PlayerPayload.Episode -> k.asset
+                is PlayerPayload.Vod -> k.asset
+                is PlayerPayload.Live -> null
+            } ?: return@launch
+            val lista = indiceSerie
+                ?: XuperRepository.episodiosSerie(base).also { indiceSerie = it }
+            val temporadaRef = capituloActual?.temporada
+                ?: com.xuperclean.core.SeriesGrouping.seasonNumber(base.name)
+            val idx = com.xuperclean.core.indiceEpisodio(
+                lista, ep?.contentId, temporadaRef, ep?.seriesNumber,
+            )
+            if (idx < 0) return@launch
+            val destino = lista.getOrNull(idx + delta) ?: return@launch
+            onCambiarEpisodio(
+                PlayerPayload.Episode(
+                    asset = destino.season,
+                    episode = destino.episode,
+                    tituloSerie = capituloActual?.tituloSerie ?: payload.title,
+                    temporada = destino.temporada,
+                    serieKey = capituloActual?.serieKey ?: claveSerie,
+                ),
+            )
+        }
+    }
 
     /** Guarda el avance local (solo VOD, nunca live). */
     fun guardarProgreso(posMs: Long, durMs: Long) {
@@ -188,6 +242,7 @@ fun PlayerScreen(
             type = if (asset.isSeries) "0" else "1",
             isSeries = asset.isSeries,
             posterUrl = asset.posterList.firstOrNull()?.fileUrl,
+            posterCandidatas = asset.posterList.filter { it.fileUrl != null }.take(8),
             episodeId = ep?.contentId,
             episodeNumber = ep?.seriesNumber,
             episodeName = ep?.name,
@@ -832,6 +887,16 @@ fun PlayerScreen(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
+            // Saltar de capítulo: cruzan de temporada sola (índice plano ordenado).
+            if (esEpisodio && !compact) {
+                IconButton(onClick = { saltarEpisodio(-1) }) {
+                    Icon(
+                        Icons.Filled.SkipPrevious,
+                        contentDescription = "Episodio anterior",
+                        tint = MaterialTheme.colorScheme.primary,
+                    )
+                }
+            }
             if (!isLive && !compact) {
                 IconButton(onClick = { mpv?.seekBy(-10) }) {
                     Icon(
@@ -856,38 +921,29 @@ fun PlayerScreen(
                     )
                 }
             }
+            if (esEpisodio && !compact) {
+                IconButton(onClick = { saltarEpisodio(1) }) {
+                    Icon(
+                        Icons.Filled.SkipNext,
+                        contentDescription = "Episodio siguiente",
+                        tint = MaterialTheme.colorScheme.primary,
+                    )
+                }
+            }
 
             if (!isLive && duracion > 0) {
-                Text(
-                    formatearTiempo(posicion),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Slider(
-                    value = posicion.toFloat().coerceIn(0f, duracion.toFloat()),
-                    onValueChange = { arrastrando = true; posicion = it.toDouble() },
-                    onValueChangeFinished = {
+                // Progreso confinado: los ticks de mpv solo recomponen esta barra.
+                PlayerProgressBar(
+                    posicion = { posicion },
+                    duracion = { duracion },
+                    bufferedSegundos = { bufferedSegundos },
+                    onScrub = { arrastrando = true; posicion = it },
+                    onScrubFinished = {
                         val destino = posicion
                         arrastrando = false
                         mpv?.seekTo(destino)
                     },
-                    valueRange = 0f..duracion.toFloat().coerceAtLeast(1f),
-                    // Tramo descargado en gris detrás del avance real.
-                    track = { estado ->
-                        val rango = estado.valueRange
-                        val total = (rango.endInclusive - rango.start).coerceAtLeast(1f)
-                        PistaConBuffer(
-                            fraccionReproducida = (estado.value - rango.start) / total,
-                            fraccionBuffer = ((bufferedSegundos - rango.start) / total).toFloat(),
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                    },
                     modifier = Modifier.weight(1f),
-                )
-                Text(
-                    formatearTiempo(duracion),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             } else {
                 Text(
@@ -977,6 +1033,7 @@ fun PlayerScreen(
             },
             onEscala = {
                 escalaSub = it
+                com.xuperclean.desktop.data.DesktopWatchStore.subtitleScale = it
                 mpv?.setSubtitleScale(it)
             },
             onAjusteImagen = { cambiarImagen(it) },
@@ -1008,6 +1065,48 @@ private val hiddenPlayerCursor: java.awt.Cursor by lazy {
  * El gris representa lo que está en caché (se puede avanzar sin cortes) y el violeta
  * lo reproducido. En VOD largos el tramo gris es fino: es proporcional al búfer real.
  */
+/** Barra de progreso: lee posición/duración/búfer dentro para confinar la recomposición de los ticks. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun PlayerProgressBar(
+    posicion: () -> Double,
+    duracion: () -> Double,
+    bufferedSegundos: () -> Double,
+    onScrub: (Double) -> Unit,
+    onScrubFinished: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val dur = duracion()
+    val pos = posicion()
+    Text(
+        formatearTiempo(pos),
+        style = MaterialTheme.typography.labelMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    Slider(
+        value = pos.toFloat().coerceIn(0f, dur.toFloat()),
+        onValueChange = { onScrub(it.toDouble()) },
+        onValueChangeFinished = onScrubFinished,
+        valueRange = 0f..dur.toFloat().coerceAtLeast(1f),
+        // Tramo descargado en gris detrás del avance real.
+        track = { estado ->
+            val rango = estado.valueRange
+            val total = (rango.endInclusive - rango.start).coerceAtLeast(1f)
+            PistaConBuffer(
+                fraccionReproducida = (estado.value - rango.start) / total,
+                fraccionBuffer = ((bufferedSegundos() - rango.start) / total).toFloat(),
+                modifier = Modifier.fillMaxWidth(),
+            )
+        },
+        modifier = modifier,
+    )
+    Text(
+        formatearTiempo(dur),
+        style = MaterialTheme.typography.labelMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+}
+
 @Composable
 private fun PistaConBuffer(
     fraccionReproducida: Float,

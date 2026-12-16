@@ -23,6 +23,12 @@ public data class WatchProgress(
     val type: String,
     val isSeries: Boolean,
     val posterUrl: String? = null,
+    /**
+     * Todas las portadas conocidas del capítulo (icon/poster/stage), no solo la
+     * primera: «Continuar viendo» prueba la cadena completa y si un host CDN está
+     * muerto o la ruta no está replicada, otra candidata suele responder.
+     */
+    val posterCandidatas: List<Poster> = emptyList(),
     val episodeId: String? = null,
     val episodeNumber: Int? = null,
     val episodeName: String? = null,
@@ -84,7 +90,9 @@ public data class WatchProgress(
         name = name,
         type = type,
         programType = if (isSeries) "teleplay" else "movie",
-        posterList = posterUrl?.let { listOf(Poster(fileUrl = it, fileType = "poster")) }.orEmpty(),
+        posterList = posterCandidatas.ifEmpty {
+            posterUrl?.let { listOf(Poster(fileUrl = it, fileType = "poster")) }.orEmpty()
+        },
     )
 
     public companion object {
@@ -168,4 +176,28 @@ public object WatchHistory {
     /** Progreso de un episodio concreto. */
     public fun findEpisode(items: List<WatchProgress>, episodeId: String): WatchProgress? =
         items.firstOrNull { it.contentId == episodeId }
+
+    /** Fracción a partir de la cual un episodio cuenta como «visto». */
+    public const val FRACTION_WATCHED: Double = 0.95
+
+    /**
+     * Mapa episodio → progreso para pintar de una pasada el estado de todos los
+     * episodios de una ficha, sin releer el historial por episodio.
+     */
+    public fun episodeProgress(items: List<WatchProgress>): Map<String, WatchProgress> =
+        items.filter { it.isSeries }.associateBy { it.contentId }
+
+    /** ¿Debe marcarse este progreso como «visto»? */
+    public fun isWatched(progreso: WatchProgress?): Boolean =
+        progreso != null && progreso.fraction >= FRACTION_WATCHED
+
+    /**
+     * Id del «siguiente episodio»: el primero en el orden dado que no esté visto
+     * (uno empezado a medias cuenta como siguiente: es el que hay que retomar).
+     * `null` si están todos vistos o la lista está vacía.
+     */
+    public fun siguienteSinVer(
+        episodeIds: List<String>,
+        progreso: Map<String, WatchProgress>,
+    ): String? = episodeIds.firstOrNull { !isWatched(progreso[it]) }
 }

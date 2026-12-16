@@ -46,8 +46,21 @@ jobs:
         run: |
           chmod +x gradlew
           ./gradlew \
-            :core:jvmTest --tests "com.xuperclean.core.update.*" \
+            :core:jvmTest \
+            :desktop:test \
             :app-mobile:assembleDebug \
             :app-tv:assembleDebug \
             :desktop:compileKotlin \
+            --no-daemon --console=plain
+
+      # Lint de Android y humo de R8 (release sin secretos: firma de depuración).
+      # Los tests contra el portal real viven en :core:liveJvmTest y NO corren aquí
+      # (requieren red al portal); se lanzan a mano cuando se sospecha del protocolo.
+      - name: Lint y release
+        run: |
+          ./gradlew \
+            :app-tv:lintDebug \
+            :app-mobile:lintDebug \
+            :app-tv:assembleRelease \
+            :app-mobile:assembleRelease \
             --no-daemon --console=plain

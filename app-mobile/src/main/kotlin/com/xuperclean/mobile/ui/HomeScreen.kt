@@ -16,11 +16,15 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -32,12 +36,14 @@ import androidx.compose.material3.ButtonDefaults
 import com.xuperclean.core.WatchProgress
 import com.xuperclean.core.model.NextColumnsData
 import com.xuperclean.core.model.VodAsset
+import com.xuperclean.core.model.heroDestacado
+import com.xuperclean.core.ui.textoErrorAmable
 import com.xuperclean.mobile.data.WatchStore
 import com.xuperclean.mobile.data.XuperRepository
-import com.xuperclean.mobile.ui.common.EmptyState
+import com.xuperclean.mobile.ui.common.ErrorState
 import com.xuperclean.mobile.ui.common.LoadingState
 import com.xuperclean.mobile.ui.common.PosterImage
-import com.xuperclean.mobile.ui.common.UiState
+import com.xuperclean.core.ui.UiState
 import com.xuperclean.mobile.ui.common.rememberAsync
 
 private val HeroScrim = Brush.verticalGradient(
@@ -50,10 +56,19 @@ private val HeroScrim = Brush.verticalGradient(
 fun HomeScreen(
     onOpenAsset: (VodAsset) -> Unit,
     onResume: (WatchProgress) -> Unit = { onOpenAsset(it.toVodAsset()) },
+    alIrAVivo: () -> Unit = {},
 ) {
-    when (val state = rememberAsync("home-rows") { XuperRepository.homeRows() }) {
+    // Contador de reintentos: al cambiar, la clave de rememberAsync recarga.
+    var intento by remember { mutableIntStateOf(0) }
+    when (val state = rememberAsync("home-rows-$intento") { XuperRepository.homeRows() }) {
         is UiState.Loading -> LoadingState(Modifier.fillMaxSize())
-        is UiState.Error -> EmptyState("No se pudo cargar el catálogo:\n${state.message}", Modifier.fillMaxSize())
+        is UiState.Error -> ErrorState(
+            mensaje = textoErrorAmable(state.message),
+            onReintentar = { intento++ },
+            modifier = Modifier.fillMaxSize(),
+            accionSecundaria = "Ir a TV en vivo",
+            onAccionSecundaria = alIrAVivo,
+        )
         is UiState.Ready -> HomeContent(state.value, onOpenAsset, onResume)
     }
 }
@@ -64,19 +79,27 @@ private fun HomeContent(
     onOpenAsset: (VodAsset) -> Unit,
     onResume: (WatchProgress) -> Unit,
 ) {
-    val filas = data.recommendList.filter { it.assetList.isNotEmpty() }
-    val hero = filas.firstOrNull()?.assetList?.firstOrNull()
+    val filas = remember(data) { data.recommendList.filter { it.assetList.isNotEmpty() } }
+    val hero = remember(data) {
+        data.recommendList.asSequence()
+            .flatMap { it.assetList.asSequence() }
+            .toList()
+            .heroDestacado()
+    }
     val continuar = remember { WatchStore.resumable() }
 
+    // Scroll guardable: cambiar de pestaña o volver de un detalle conserva la posición.
+    val listState = rememberLazyListState()
     LazyColumn(
+        state = listState,
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(bottom = 16.dp),
     ) {
         if (hero != null) {
-            item(key = "hero") { HeroCard(hero, onOpenAsset) }
+            item(key = "hero", contentType = "hero") { HeroCard(hero, onOpenAsset) }
         }
         if (continuar.isNotEmpty()) {
-            item(key = "continue") {
+            item(key = "continue", contentType = "continue-row") {
                 Column(Modifier.padding(top = 14.dp)) {
                     Text(
                         text = "Continuar viendo",
@@ -85,10 +108,11 @@ private fun HomeContent(
                         modifier = Modifier.padding(start = 16.dp, bottom = 8.dp),
                     )
                     LazyRow(
+                        state = rememberLazyListState(),
                         contentPadding = PaddingValues(horizontal = 16.dp),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        items(continuar, key = { it.assetId }) { item ->
+                        items(continuar, key = { it.assetId }, contentType = { "continue-card" }) { item ->
                             ContinueCard(item, onResume)
                         }
                     }
@@ -96,7 +120,7 @@ private fun HomeContent(
             }
         }
         filas.forEach { fila ->
-            item(key = "row-${fila.id}") {
+            item(key = "row-${fila.id}", contentType = "poster-row") {
                 Column(Modifier.padding(top = 14.dp)) {
                     Text(
                         text = fila.name ?: "",
@@ -105,10 +129,11 @@ private fun HomeContent(
                         modifier = Modifier.padding(start = 16.dp, bottom = 8.dp),
                     )
                     LazyRow(
+                        state = rememberLazyListState(),
                         contentPadding = PaddingValues(horizontal = 16.dp),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        items(fila.assetList, key = { it.contentId }) { asset ->
+                        items(fila.assetList, key = { it.contentId }, contentType = { "poster" }) { asset ->
                             RowCard(asset, onOpenAsset)
                         }
                     }
@@ -120,10 +145,12 @@ private fun HomeContent(
 
 @Composable
 private fun HeroCard(asset: VodAsset, onOpenAsset: (VodAsset) -> Unit) {
+    // Toda la tarjeta es tappable (el botón conserva su toque propio, misma acción).
     Box(
         Modifier
             .fillMaxWidth()
-            .height(230.dp),
+            .height(230.dp)
+            .clickable { onOpenAsset(asset) },
     ) {
         PosterImage(asset = asset, modifier = Modifier.fillMaxSize(), light = false)
         Box(Modifier.matchParentSize().background(HeroScrim))

@@ -47,9 +47,14 @@ object WatchStore {
     fun findEpisode(episodeId: String): WatchProgress? =
         WatchHistory.findEpisode(leer(), episodeId)
 
+    /** Progreso de todos los episodios en una sola lectura (para la ficha de detalle). */
+    fun porEpisodio(): Map<String, WatchProgress> =
+        WatchHistory.episodeProgress(leer())
+
     // ------------------------------------------------- preferencias de reproducción
 
     private const val KEY_AUDIO = "audio_language"
+    private const val KEY_SUB_SCALE = "subtitle_scale"
 
     /**
      * Pista de audio elegida a mano para un título (-1 = automática).
@@ -74,6 +79,13 @@ object WatchStore {
             ?: com.xuperclean.core.AudioTracks.PREFERENCIA_POR_DEFECTO
         set(value) {
             prefs?.edit()?.putString(KEY_AUDIO, value)?.apply()
+        }
+
+    /** Tamaño de subtítulos (escala 0.7–1.8 sobre la base del reproductor); se aplica al reproducir. */
+    var subtitleScale: Float
+        get() = prefs?.getFloat(KEY_SUB_SCALE, 1f)?.coerceIn(0.7f, 1.8f) ?: 1f
+        set(value) {
+            prefs?.edit()?.putFloat(KEY_SUB_SCALE, value.coerceIn(0.7f, 1.8f))?.apply()
         }
 
     // ------------------------------------------------- conexión del portal

@@ -83,3 +83,40 @@ public object SeasonMerge {
         return porNumero.entries.sortedBy { it.key }.map { it.value }
     }
 }
+
+/**
+ * Un episodio dentro del índice plano de TODA la serie (varias temporadas).
+ * [temporada] es el número de la temporada para que el reproductor pueda
+ * cruzar de la temporada X a la Y sin adivinar por el nombre del asset.
+ */
+public data class EpisodioSerie(
+    val temporada: Int,
+    val season: VodAsset,
+    val episode: EpisodeInfo,
+)
+
+/**
+ * Posición de un episodio dentro del índice plano de la serie, para «anterior»/
+ * «siguiente» en el reproductor. Se busca primero por `contentId` (la vía fiable:
+ * el reproductor reproduce el episodio que la ficha pasó tal cual) y, si la ficha
+ * vino de otro punto («Continuar viendo» con una copia distinta), por el par
+ * (temporada, número). [-1] si no aparece: quien llama entonces no hace nada.
+ */
+public fun indiceEpisodio(
+    episodios: List<EpisodioSerie>,
+    episodeId: String?,
+    temporada: Int?,
+    numero: Int?,
+): Int {
+    if (episodeId != null) {
+        val porId = episodios.indexOfFirst { it.episode.contentId == episodeId }
+        if (porId >= 0) return porId
+    }
+    if (temporada != null && numero != null) {
+        val porNumero = episodios.indexOfFirst {
+            it.temporada == temporada && it.episode.seriesNumber == numero
+        }
+        if (porNumero >= 0) return porNumero
+    }
+    return -1
+}

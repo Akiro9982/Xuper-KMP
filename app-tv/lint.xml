@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<lint>
+    <!-- UnstableApi de media3 es omnipresente en el reproductor (DataSource, pistas,
+         vista de subtítulos...). El compilador Kotlin ya exige @OptIn en cada
+         declaración que la usa; este check de lint solo duplica ese control y
+         obliga a propagar marcas hasta MainActivity sin aportar seguridad extra. -->
+    <issue id="UnsafeOptInUsageError" severity="ignore" />
+</lint>

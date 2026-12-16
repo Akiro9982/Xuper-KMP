@@ -11,19 +11,32 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Surface
 import com.xuperclean.core.model.VodAsset
 import com.xuperclean.tv.data.XuperRepository
+import com.xuperclean.core.ui.textoErrorAmable
 import com.xuperclean.tv.ui.common.EmptyState
+import com.xuperclean.tv.ui.common.ErrorState
 import com.xuperclean.tv.ui.common.LoadingState
 import com.xuperclean.tv.ui.common.PosterImage
-import com.xuperclean.tv.ui.common.UiState
+import com.xuperclean.core.ui.UiState
 import com.xuperclean.tv.ui.common.rememberAsync
 import com.xuperclean.tv.ui.theme.tvFocusBorder
 
@@ -43,12 +56,18 @@ internal fun VodAsset.hasAnyTag(vararg wanted: String): Boolean {
 
 @Composable
 fun CatalogScreen(kind: CatalogKind, onOpenAsset: (VodAsset) -> Unit) {
-    when (val state = rememberAsync("catalog-${kind.name}") {
+    // Contador de reintentos: al cambiar, la clave de rememberAsync recarga.
+    var intento by remember { mutableIntStateOf(0) }
+    when (val state = rememberAsync("catalog-${kind.name}-$intento") {
         XuperRepository.homeAssets()
     }) {
         is UiState.Loading -> LoadingState(Modifier.fillMaxSize())
-        is UiState.Error -> EmptyState("No se pudo cargar:\n${state.message}", Modifier.fillMaxSize())
-        is UiState.Ready -> CatalogGrid(kind, state.value.filter(kind.matches), onOpenAsset)
+        is UiState.Error -> ErrorState(
+            mensaje = textoErrorAmable(state.message),
+            onReintentar = { intento++ },
+            modifier = Modifier.fillMaxSize(),
+        )
+        is UiState.Ready -> CatalogGrid(kind, state.value, onOpenAsset)
     }
 }
 
@@ -58,7 +77,22 @@ private fun CatalogGrid(
     assets: List<VodAsset>,
     onOpenAsset: (VodAsset) -> Unit,
 ) {
-    if (assets.isEmpty()) {
+    val assetsFiltrados = remember(assets, kind) { assets.filter(kind.matches) }
+    // Scroll y foco guardables por sección: Película/Series/Kids/Anime conservan cada
+    // una su posición y su tarjeta enfocada al volver de un detalle.
+    val gridState = rememberLazyGridState()
+    var focoGuardado by rememberSaveable { mutableStateOf<String?>(null) }
+    var focoPendiente by remember { mutableStateOf(true) }
+    val objetivo = focoGuardado ?: assetsFiltrados.firstOrNull()?.contentId
+    val consumirFoco: () -> Boolean = {
+        if (focoPendiente) {
+            focoPendiente = false
+            true
+        } else {
+            false
+        }
+    }
+    if (assetsFiltrados.isEmpty()) {
         Column(Modifier.fillMaxSize()) {
             CatalogHeader(kind.title)
             EmptyState(
@@ -71,14 +105,21 @@ private fun CatalogGrid(
     Column(Modifier.fillMaxSize()) {
         CatalogHeader(kind.title)
         LazyVerticalGrid(
+            state = gridState,
             columns = GridCells.Fixed(4),
             contentPadding = PaddingValues(start = 32.dp, end = 32.dp, bottom = 24.dp),
             horizontalArrangement = Arrangement.spacedBy(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
             modifier = Modifier.fillMaxSize(),
         ) {
-            items(assets, key = { it.contentId }) { asset ->
-                GridCard(asset, onOpenAsset)
+            items(assetsFiltrados, key = { it.contentId }, contentType = { "poster" }) { asset ->
+                GridCard(
+                    asset = asset,
+                    onOpenAsset = onOpenAsset,
+                    focoObjetivo = objetivo,
+                    consumirFoco = consumirFoco,
+                    alEnfocar = { focoGuardado = it },
+                )
             }
         }
     }
@@ -95,12 +136,26 @@ internal fun CatalogHeader(title: String) {
 }
 
 @Composable
-private fun GridCard(asset: VodAsset, onOpenAsset: (VodAsset) -> Unit) {
+private fun GridCard(
+    asset: VodAsset,
+    onOpenAsset: (VodAsset) -> Unit,
+    focoObjetivo: String?,
+    consumirFoco: () -> Boolean,
+    alEnfocar: (String) -> Unit,
+) {
+    val foco = remember { FocusRequester() }
+    LaunchedEffect(Unit) {
+        if (focoObjetivo == asset.contentId && consumirFoco()) {
+            runCatching { foco.requestFocus() }
+        }
+    }
     Surface(
         onClick = { onOpenAsset(asset) },
         modifier = Modifier
             .fillMaxWidth()
-            .aspectRatio(16f / 9f),
+            .aspectRatio(16f / 9f)
+            .focusRequester(foco)
+            .onFocusChanged { if (it.isFocused) alEnfocar(asset.contentId) },
         border = tvFocusBorder(),
     ) {
         Box {

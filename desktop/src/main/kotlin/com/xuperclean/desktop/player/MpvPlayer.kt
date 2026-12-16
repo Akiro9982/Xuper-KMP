@@ -112,10 +112,10 @@ class MpvPlayer(
             add("--vo=gpu-next")
             add("--gpu-context=d3d11")
             add("--cache=yes")
-            // 120 s de antelación: la barra puede mostrar el tramo ya descargado y
-            // el reproductor aguanta mejor los cortes del CDN.
-            add("--cache-secs=120")
-            add("--demuxer-readahead-secs=120")
+            // 60 s de antelación (antes 120 s): la barra muestra el tramo descargado y
+            // el reproductor aguanta los cortes del CDN con la mitad de memoria.
+            add("--cache-secs=60")
+            add("--demuxer-readahead-secs=60")
             add("--demuxer-max-bytes=64MiB")
             add("--network-timeout=20")
             add("--title=$title")

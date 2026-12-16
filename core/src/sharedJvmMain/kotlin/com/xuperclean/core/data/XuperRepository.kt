@@ -1,0 +1,564 @@
+package com.xuperclean.core.data
+
+import com.xuperclean.core.NexusPortal
+import com.xuperclean.core.PortalProfile
+import com.xuperclean.core.TextIdentityStore
+import com.xuperclean.core.XuperException
+import com.xuperclean.core.crypto.XuperCrypto
+import com.xuperclean.core.SessionManager
+import com.xuperclean.core.SeasonCopy
+import com.xuperclean.core.SeasonEntry
+import com.xuperclean.core.SeasonEpisode
+import com.xuperclean.core.EpisodioSerie
+import com.xuperclean.core.SeasonMerge
+import com.xuperclean.core.SeriesGrouping
+import com.xuperclean.core.StreamBuilder
+import com.xuperclean.core.SubtitleTrack
+import com.xuperclean.core.SubtitleTracks
+import com.xuperclean.core.XuperConfig
+import com.xuperclean.core.XuperPortalClient
+import com.xuperclean.core.model.ActiveData
+import com.xuperclean.core.model.AssetData
+import com.xuperclean.core.model.Channel
+import com.xuperclean.core.model.ColumnInfo
+import com.xuperclean.core.model.EpisodeInfo
+import com.xuperclean.core.model.MovieVariant
+import com.xuperclean.core.model.NextColumnsData
+import com.xuperclean.core.model.PlayTicket
+import com.xuperclean.core.model.SearchData
+import com.xuperclean.core.model.SlbInfo
+import com.xuperclean.core.model.VodAsset
+import com.xuperclean.core.net.HttpEngine
+import okhttp3.OkHttpClient
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlin.random.Random
+
+/**
+ * Persistencia mínima que el repositorio necesita de cada app (perfil del portal e
+ * identidad del terminal). Cada app la implementa sobre su almacén (SharedPreferences
+ * en Android, archivo en desktop) en unas pocas líneas.
+ */
+public interface PortalStore {
+    public fun portalProfile(): String?
+    public fun savePortalProfile(json: String)
+    public fun identity(): String?
+    public fun saveIdentity(json: String)
+}
+
+/**
+ * Repositorio único para las tres apps: una sola sesión compartida por todas las
+ * pantallas. Envuelve el core; las llamadas al portal van protegidas con
+ * recuperación de kick. Cada app conserva un objeto homónimo que delega aquí con
+ * su motor HTTP, su cliente para sondeos y su [PortalStore].
+ *
+ * El SN no vive aquí: la única fuente es el `IdentityStore` (persistido por la app);
+ * [asegurarIdentidad] lo replica en la config tras registrar/renovar el terminal.
+ * No queda ningún SN fijo en producción (el histórico solo sobrevive en fixtures
+ * de test, que son vectores del protocolo).
+ */
+public class XuperRepository(
+    private val httpEngine: HttpEngine,
+    /** Cliente para sondeos de fuentes (Range) derivados del compartido de la app. */
+    private val probeClient: OkHttpClient,
+    private val store: PortalStore,
+) {
+
+    private val config: XuperConfig by lazy {
+        XuperConfig(sn = "").apply {
+            macAddr = identityStore.load()?.macAddr ?: macAddr
+            store.portalProfile()?.let { texto -> PortalProfile.parse(texto)?.applyTo(this) }
+        }
+    }
+
+    private val identityStore = TextIdentityStore(
+        read = { store.identity() },
+        write = { store.saveIdentity(it) },
+    )
+
+    /** Registro del terminal (una sola vez) y sincronización del SN con la identidad. */
+    private val nexus by lazy {
+        NexusPortal(config, identityStore) { host, ruta, cuerpo, clave, apk, version, spkg ->
+            portalPost(host, ruta, cuerpo, clave, apk, version, spkg)
+        }
+    }
+
+    private suspend fun asegurarIdentidad() {
+        // Perfil remoto: si el proveedor rotó build/clave, se aplica antes de tocar el portal.
+        runCatching { client.refreshProfileIfNeeded() }
+        val ident = nexus.ensureRegistered()
+        if (config.sn != ident.sn) config.sn = ident.sn
+        if (config.macAddr != ident.macAddr) config.macAddr = ident.macAddr
+    }
+    private val client: XuperPortalClient by lazy {
+        XuperPortalClient(config, httpEngine).apply {
+            onProfileChanged = { nuevo ->
+                val previo = store.portalProfile()?.let(PortalProfile::parse)
+                store.savePortalProfile(PortalProfile.encode(nuevo.mergedWith(previo)))
+            }
+        }
+    }
+    private val sessionManager: SessionManager by lazy {
+        SessionManager(
+        client, config, nowMs = { System.currentTimeMillis() },
+        preparar = { asegurarIdentidad() },
+    )
+    }
+
+    // Regex del sobre de respuesta: compilar una vez, no en cada POST (decenas por sesión).
+    private val returnCodeRegex = Regex("\"returnCode\"\\s*:\\s*\"([^\"]*)\"")
+    private val errorMessageRegex = Regex("\"errorMessage\"\\s*:\\s*\"([^\"]*)\"")
+    private val dataRegex = Regex("\"data\"\\s*:\\s*\"([0-9a-fA-F]+)\"")
+
+    private val stateMutex = Mutex()
+    private var slbCache: SlbInfo? = null
+    private var liveChannelsCache: List<Channel>? = null
+    // Cachés del árbol LIVE con TTL y límite: las IP/datos del portal rotan y la
+    // guía no debe crecer sin bound en terminales con poca memoria.
+    private var liveCategoriesCache: List<ColumnInfo>? = null
+    private var liveCategoriesAt = 0L
+    private val liveColumnCache = LinkedHashMap<Long, Pair<List<Channel>, Long>>(16, 0.75f, true)
+    private var homeCache: NextColumnsData? = null
+
+    // Cachés en memoria con TTL para ficha, temporadas y búsqueda: abrir una ficha,
+    // volver del reproductor o cambiar de pestaña repetía los mismos POSTs al portal.
+    // Con una copia fresca no se dispara ninguna petición y la pantalla aparece al
+    // instante (sin destello de «Cargando»). LinkedHashMap con acceso-orden = LRU.
+    private val DETAIL_TTL_MS = 5 * 60_000L
+    private val SEASONS_TTL_MS = 10 * 60_000L
+    private val SEARCH_TTL_MS = 3 * 60_000L
+    private val detailCache = LinkedHashMap<String, Pair<AssetData, Long>>(32, 0.75f, true)
+    private val seasonsCache = LinkedHashMap<String, Pair<List<SeasonEntry>, Long>>(16, 0.75f, true)
+    private val searchCache = LinkedHashMap<String, Pair<SearchData, Long>>(24, 0.75f, true)
+
+    private fun cacheFresh(at: Long, ttlMs: Long): Boolean =
+        System.currentTimeMillis() - at < ttlMs
+
+    private fun <K, V> lruPut(
+        map: LinkedHashMap<K, V>,
+        key: K,
+        value: V,
+        max: Int,
+    ) {
+        map[key] = value
+        while (map.size > max) map.remove(map.keys.first())
+    }
+
+    private fun liveCacheFresh(at: Long): Boolean =
+        System.currentTimeMillis() - at < LIVE_CACHE_TTL_MS
+
+    suspend fun session(): ActiveData {
+        asegurarIdentidad()
+        return sessionManager.ensureValid().account
+    }
+
+    /** POST cifrado con la clave/identidad indicadas (registro y renovación de sesión). */
+    private suspend fun portalPost(
+        host: String, ruta: String, cuerpo: String, clave: String,
+        apk: String, version: String, spkgVer: String,
+    ): String {
+        val resultado = httpEngine.post(
+            "https://$host$ruta",
+            mapOf(
+                "user-agent" to "okhttp/3.12.12",
+                "apkver" to version,
+                "apk" to apk,
+                "spkgver" to spkgVer,
+                "content-type" to "application/json;charset=utf-8",
+                "accept-encoding" to "identity",
+                "cache-control" to "no-store;Content-type:application/json;charset=utf-8",
+            ),
+            cuerpo.encodeToByteArray(),
+        )
+        val texto = resultado.bodyText
+        val codigo = returnCodeRegex.find(texto)?.groupValues?.get(1)
+        if (codigo != null && codigo != "0") {
+            val mensaje = errorMessageRegex.find(texto)?.groupValues?.get(1)
+            throw XuperException.of(codigo, mensaje)
+        }
+        val datos = dataRegex.find(texto)?.groupValues?.get(1)
+            ?: return "{}"
+        return XuperCrypto.decryptResponse(datos, clave)
+    }
+
+    /** Canales en vivo (cacheados en memoria, con recuperación de kick). */
+    suspend fun liveChannels(): List<Channel> = stateMutex.withLock {
+        liveChannelsCache ?: sessionManager.withKickRetry { s ->
+            client.liveData(s.account).also { liveChannelsCache = it }
+        }
+    }
+
+    /**
+     * Categorías reales del árbol LIVE del portal (#3): 38 nodos, de los que se
+     * descarta `ChannelList` (76182), que es la lista plana ya mostrada en «Todos».
+     */
+    suspend fun liveCategories(): List<ColumnInfo> = stateMutex.withLock {
+        if (liveCategoriesCache != null && liveCacheFresh(liveCategoriesAt)) {
+            return@withLock liveCategoriesCache!!
+        }
+        sessionManager.withKickRetry { s ->
+            client.columnContents(s.account, config.liveTreeColumnId).childColumnList
+                .filterNot { it.id == config.liveColumnId }
+                .also {
+                    liveCategoriesCache = it
+                    liveCategoriesAt = System.currentTimeMillis()
+                }
+        }
+    }
+
+    /**
+     * Canales de una categoría concreta del árbol LIVE (#3).
+     * Se cachean por columna: volver a una categoría ya vista no repite la petición,
+     * que en la TV de gama baja es el tramo más lento al navegar por la guía.
+     */
+    suspend fun liveChannelsPorColumna(columnId: Long): List<Channel> = stateMutex.withLock {
+        liveColumnCache[columnId]
+            ?.takeIf { (_, at) -> liveCacheFresh(at) }
+            ?.let { return@withLock it.first }
+        sessionManager.withKickRetry { s ->
+            client.liveData(s.account, columnId = columnId).also {
+                liveColumnCache[columnId] = it to System.currentTimeMillis()
+                // LRU acotado: fuera las categorías menos recientes si pasa el límite.
+                while (liveColumnCache.size > LIVE_COLUMN_CACHE_MAX) {
+                    liveColumnCache.remove(liveColumnCache.keys.first())
+                }
+            }
+        }
+    }
+
+    /** Filas por columnCode arbitrario, con paginación (diagnóstico de categorías). */
+    public suspend fun nextColumnsPorCodigo(code: String, pageNum: Int = 1, pageSize: Int = 30) =
+        sessionManager.withKickRetry { s -> client.nextColumns(s.account, code, pageNum, pageSize) }
+
+    /** Filas del home VOD (cacheadas en memoria, con recuperación de kick). */
+    suspend fun homeRows(): NextColumnsData = stateMutex.withLock {
+        homeCache ?: sessionManager.withKickRetry { s ->
+            client.nextColumns(s.account).also { homeCache = it }
+        }
+    }
+
+    /** Filtra el pool del home por tipo de programa (movie / teleplay). */
+    suspend fun assetsByProgramType(vararg types: String): List<VodAsset> {
+        val rows = homeRows()
+        return rows.recommendList
+            .asSequence()
+            .flatMap { it.assetList.asSequence() }
+            .filter { asset -> types.any { t -> asset.programType.equals(t, ignoreCase = true) } }
+            .distinctBy { it.contentId }
+            .toList()
+    }
+
+    /** Todos los títulos del home, sin duplicados (base del catálogo free). */
+    suspend fun homeAssets(): List<VodAsset> = homeRows().recommendList
+        .asSequence()
+        .flatMap { it.assetList.asSequence() }
+        .distinctBy { it.contentId }
+        .toList()
+
+    /**
+     * Temporadas hermanas de una serie (el portal las devuelve como assets sueltos).
+     *
+     * Se busca por el título visible **y por el alias**: el portal reparte la misma
+     * serie entre dos nombres (`Un Show Más` T1/T2 y `Historias corrientes` T3–T8),
+     * unidos por el alias (`Regular Show S1` / `Regular Show Season3`). Buscar solo el
+     * título deja la mitad de las temporadas fuera.
+     */
+    /** Copia fresca de las temporadas de una serie, si existe (sin petición al portal). */
+    public fun seasonsForCachedPeek(asset: VodAsset): List<SeasonEntry>? = synchronized(seasonsCache) {
+        if (!asset.isSeries) return@synchronized null
+        seasonsCache[SeriesGrouping.baseName(asset.name)]
+            ?.takeIf { (_, at) -> cacheFresh(at, SEASONS_TTL_MS) }
+            ?.first
+    }
+
+    suspend fun seasonsFor(asset: VodAsset): List<SeasonEntry> {
+        if (!asset.isSeries) return emptyList()
+        seasonsForCachedPeek(asset)?.let { return it }
+        val terminos = buildList {
+            add(SeriesGrouping.searchTitle(asset.name))
+            asset.alias?.takeIf { it.isNotBlank() }?.let { add(SeriesGrouping.searchTitle(it)) }
+        }.filter { it.length >= 3 }.distinct()
+
+        val candidatos = ArrayList<VodAsset>()
+        terminos.forEach { termino ->
+            val encontrados = runCatching {
+                search(termino, pageSize = 50).searchItemList
+                    .flatMap { it.itemList }
+                    .map { it.toVodAsset() }
+                    .filter { it.isSeries }
+            }.getOrDefault(emptyList())
+            candidatos += encontrados
+        }
+        val resultado = SeriesGrouping.seasonsOf(candidatos.distinctBy { it.contentId }, asset)
+        synchronized(seasonsCache) {
+            lruPut(seasonsCache, SeriesGrouping.baseName(asset.name), resultado to System.currentTimeMillis(), 16)
+        }
+        return resultado
+    }
+
+    /**
+     * TODOS los episodios de la serie en orden plano de temporada (para «anterior»/
+     * «siguiente» del reproductor). Cada temporada se fusiona con sus copias igual
+     * que en la ficha. Lento a propósito perezoso: solo se llama cuando el usuario
+     * pide saltar de episodio dentro del reproductor, y quien llama lo cachea.
+     */
+    suspend fun episodiosSerie(asset: VodAsset): List<EpisodioSerie> {
+        val temporadas = seasonsFor(asset)
+        if (temporadas.isEmpty()) return emptyList()
+        val porTemporada = coroutineScope {
+            temporadas.sortedBy { it.number }.map { entrada ->
+                async {
+                    val full = runCatching { itemData(entrada.asset.contentId, "0") }.getOrNull()
+                        ?: return@async emptyList()
+                    episodiosDeTemporada(full, entrada.variantes)
+                        .map { EpisodioSerie(entrada.number, it.season, it.episode) }
+                }
+            }.awaitAll()
+        }
+        return porTemporada.flatten()
+    }
+
+/**
+ * Episodios de una temporada **fusionando todas sus copias**.
+ *
+ * El portal publica la misma temporada dos veces: la original (más idiomas y las dos
+ * pistas en español) y la doblada (más episodios). La ficha muestra una sola lista: un
+ * episodio por número, tomado de la copia con mejor audio, y conserva los números que
+ * solo publica una de ellas. [principal] ya está cargada por la ficha.
+ */
+suspend fun episodiosDeTemporada(
+    principal: AssetData,
+    copias: List<VodAsset>,
+): List<SeasonEpisode> {
+    val otras = copias.distinctBy { it.contentId }
+        .filter { it.contentId != principal.contentId }
+    val detalles = coroutineScope {
+        otras.map { copia ->
+            async {
+                copia to runCatching { itemData(copia.contentId, "0") }.getOrNull()
+            }
+        }.awaitAll()
+    }
+    val todas = buildList {
+        add(SeasonCopy(principal.toVodAsset(), principal.audioInfo, principal.simpleProgramList))
+        detalles.forEach { (asset, detalle) ->
+            detalle?.let { add(SeasonCopy(asset, it.audioInfo, it.simpleProgramList)) }
+        }
+    }
+    return SeasonMerge.merge(todas)
+}
+
+
+    /** Copia fresca de la ficha, si existe (sin petición al portal). */
+    public fun itemDataCachedPeek(contentId: String, type: String): AssetData? =
+        synchronized(detailCache) {
+            detailCache["$contentId|$type"]
+                ?.takeIf { (_, at) -> cacheFresh(at, DETAIL_TTL_MS) }
+                ?.first
+        }
+
+    suspend fun itemData(contentId: String, type: String): AssetData {
+        itemDataCachedPeek(contentId, type)?.let { return it }
+        val value = sessionManager.withKickRetry { s -> client.itemData(s.account, contentId, type) }
+        synchronized(detailCache) {
+            lruPut(detailCache, "$contentId|$type", value to System.currentTimeMillis(), 48)
+        }
+        return value
+    }
+
+    /** Ticket de reproducción resuelto en el core (columna VOD vigente incluida). */
+    suspend fun playTicket(asset: VodAsset, episode: EpisodeInfo? = null): PlayTicket =
+        sessionManager.withKickRetry { s -> client.playTicket(s.account, asset, episode) }
+
+    suspend fun startPlayVod(
+        contentId: String,
+        type: String,
+        columnId: Long = 0,
+        seriesContentId: String = "",
+        episodeNumbers: List<Int> = emptyList(),
+    ): PlayTicket = sessionManager.withKickRetry { s ->
+        client.startPlayVod(
+            session = s.account,
+            contentId = contentId,
+            type = type,
+            columnId = columnId,
+            seriesContentId = seriesContentId,
+            episodeNumbers = episodeNumbers,
+        )
+    }
+
+    /** Copia fresca de una búsqueda, si existe (sin petición al portal). */
+    public fun searchCachedPeek(value: String, pageNum: Int, pageSize: Int): SearchData? =
+        synchronized(searchCache) {
+            searchCache["$value|$pageNum|$pageSize"]
+                ?.takeIf { (_, at) -> cacheFresh(at, SEARCH_TTL_MS) }
+                ?.first
+        }
+
+    suspend fun search(value: String, pageNum: Int = 1, pageSize: Int = 20): SearchData {
+        searchCachedPeek(value, pageNum, pageSize)?.let { return it }
+        val value2 = sessionManager.withKickRetry { s -> client.searchByName(s.account, value, pageNum, pageSize) }
+        synchronized(searchCache) {
+            lruPut(searchCache, "$value|$pageNum|$pageSize", value2 to System.currentTimeMillis(), 32)
+        }
+        return value2
+    }
+
+    suspend fun related(contentId: String): SearchData = synchronized(searchCache) {
+        searchCache["rel|$contentId"]?.takeIf { (_, at) -> cacheFresh(at, SEARCH_TTL_MS) }?.first
+        } ?: sessionManager.withKickRetry { s ->
+            client.searchByContent(s.account, contentId).also {
+                synchronized(searchCache) {
+                    lruPut(searchCache, "rel|$contentId", it to System.currentTimeMillis(), 32)
+                }
+            }
+        }
+
+    // ---------------------------------------------------------------- streams
+
+    /** Acceso al balanceador para diagnóstico de CDNs (no usar desde la UI). */
+    public suspend fun slbInfo(): SlbInfo = slb()
+
+    /** Contenido de una columna (árbol de categorías); diagnóstico. */
+    public suspend fun columnTree(columnId: Long) =
+        sessionManager.withKickRetry { s -> client.columnContents(s.account, columnId) }
+
+    private suspend fun slb(): SlbInfo = stateMutex.withLock {
+        slbCache ?: sessionManager.withKickRetry { s ->
+            client.slbInfo(s.account).also { slbCache = it }
+        }
+    }
+
+    /** Streams de un canal en vivo, el primero es el preferido (fallback de CDN). */
+    suspend fun liveStreams(channel: Channel): List<LiveStream> {
+        val addr = StreamBuilder.pickLiveAddress(channel) ?: return emptyList()
+        val license = addr.license ?: return emptyList()
+        val tag = addr.tag ?: "free"
+        return StreamBuilder.liveCdnCandidates(slb().cdnList, tag).mapNotNull { cdn ->
+            val auth = cdn.urlList.firstOrNull { it.tag == tag }?.url
+                ?: cdn.urlList.firstOrNull()?.url
+                ?: return@mapNotNull null
+            LiveStream(
+                title = channel.alias ?: channel.name,
+                url = StreamBuilder.liveM3u8Url(cdn, addr.playCode),
+                headers = StreamBuilder.liveHeaders(auth, license),
+                isLive = true,
+            )
+        }.distinctBy { it.url.substringAfter("//").substringBefore('/') }
+    }
+
+    suspend fun liveStream(channel: Channel): LiveStream? = liveStreams(channel).firstOrNull()
+
+    /** Stream progresivo VOD para una variante. */
+    suspend fun vodStream(variant: MovieVariant, title: String): VodStream? {
+        val cdn = StreamBuilder.pickVodCdn(slb().cdnList) ?: return null
+        return vodStream(variant, cdn, title)
+    }
+
+    private fun vodStream(
+        variant: MovieVariant,
+        cdn: com.xuperclean.core.model.CdnEntry,
+        title: String,
+    ): VodStream {
+        val license = StreamBuilder.pickLicense(variant) ?: ""
+        val url = StreamBuilder.vodMediaTsUrl(cdn, variant.contentId, transId(), "")
+        val headers = buildMap {
+            put("User-Agent", "Ranger/4.9.4-17294ac0")
+            put("App", "com.android.msandroid")
+            put("App-Version", "49902")
+            if (license.isNotEmpty()) put("Content-License", license)
+        }
+        return VodStream(title = title, url = url, headers = headers, variant = variant, label = etiqueta(variant))
+    }
+
+    /** Fuentes VOD (variantes × CDN) con la primera que responde delante. */
+    suspend fun vodStreams(ticket: PlayTicket, title: String): List<VodStream> {
+        val cdns = StreamBuilder.vodCdnCandidates(slb().cdnList)
+        if (cdns.isEmpty()) return emptyList()
+        val variantes = ticket.episodeList.flatMap { it.variants }.distinctBy { it.contentId }
+        val opciones = variantes.flatMap { v -> cdns.map { cdn -> vodStream(v, cdn, title) } }
+        // Sondeo en paralelo con presupuesto total: antes era secuencial (hasta 5 s por
+        // fuente muerta) y en gama baja el arranque del VOD podía tardar decenas de segundos.
+        val primero = coroutineScope {
+            val sondeos = opciones.map { opcion -> async(Dispatchers.IO) { sano(opcion) } }
+            var encontrado = -1
+            for ((indice, sondeo) in sondeos.withIndex()) {
+                if (kotlinx.coroutines.withTimeoutOrNull(2_500) { sondeo.await() } == true) {
+                    encontrado = indice
+                    break
+                }
+            }
+            sondeos.forEach { it.cancel() }
+            encontrado
+        }
+        return if (primero <= 0) opciones else opciones.drop(primero) + opciones.take(primero)
+    }
+
+    /** Pistas de subtítulo del ticket (todos los episodios, sin duplicados). */
+    fun subtitles(ticket: PlayTicket): List<SubtitleTrack> =
+        SubtitleTracks.from(ticket.episodeList.flatMap { it.subtitleList })
+
+    /** Idiomas de audio del ticket: pistas dentro del mismo stream, no fuentes distintas. */
+    fun audio(ticket: PlayTicket): List<com.xuperclean.core.AudioTrack> =
+        com.xuperclean.core.AudioTracks.fromVariants(ticket.episodeList.flatMap { it.variants })
+
+    /** Etiqueta humana de la variante: calidad · codec · audio. */
+    private fun etiqueta(variant: MovieVariant): String =
+        listOfNotNull(
+            variant.quality,
+            variant.encodeFormat?.uppercase(),
+            variant.audioInfo,
+        ).joinToString(" · ").ifEmpty { "Fuente" }
+
+    private suspend fun sano(stream: VodStream): Boolean =
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            val cliente = probeClient.newBuilder()
+                .callTimeout(2, java.util.concurrent.TimeUnit.SECONDS)
+                .build()
+            val req = okhttp3.Request.Builder()
+                .url(stream.url)
+                .header("Range", "bytes=0-32767")
+                .apply { stream.headers.forEach { (k, v) -> header(k, v) } }
+                .build()
+            runCatching {
+                cliente.newCall(req).execute().use { r ->
+                    val bytes = r.body?.bytes() ?: ByteArray(0)
+                    r.isSuccessful && (bytes.size > 1000) &&
+                        bytes.firstOrNull()?.toInt()?.and(0xFF) == 0x47
+                }
+            }.getOrDefault(false)
+        }
+
+    private companion object {
+        /** TTL de las cachés del árbol LIVE: 10 min (las IP del portal rotan). */
+        const val LIVE_CACHE_TTL_MS = 600_000L
+        /** Máximo de categorías LIVE cacheadas (LRU por acceso). */
+        const val LIVE_COLUMN_CACHE_MAX = 24
+    }
+
+    private fun transId(): String {
+        val allowed = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+        fun part() = buildString(12) { repeat(12) { append(allowed[Random.nextInt(allowed.length)]) } }
+        return "${part()}_${part()}"
+    }
+}
+
+/** Stream listo para el player. */
+data class LiveStream(
+    val title: String,
+    val url: String,
+    val headers: Map<String, String>,
+    val isLive: Boolean,
+)
+
+data class VodStream(
+    val title: String,
+    val url: String,
+    val headers: Map<String, String>,
+    val variant: MovieVariant,
+    val label: String = ""
+)

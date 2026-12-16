@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Audiotrack
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.SystemUpdate
@@ -29,19 +30,31 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.ClickableSurfaceDefaults
+import androidx.tv.material3.FilterChip
 import androidx.tv.material3.Surface
+import coil3.SingletonImageLoader
+import com.xuperclean.core.AudioTracks
 import com.xuperclean.core.update.AppUpdate
 import com.xuperclean.core.update.UpdateController
 import com.xuperclean.core.update.UpdateState
 import com.xuperclean.core.update.formatBytes
+import com.xuperclean.tv.data.WatchStore
 import com.xuperclean.tv.ui.theme.tvCardColors
+import com.xuperclean.tv.ui.theme.tvChipColors
 import com.xuperclean.tv.ui.theme.tvFocusBorder
 import com.xuperclean.tv.update.AppUpdates
+import kotlinx.coroutines.launch
 
 /** Ajustes de la app TV, con la sección de actualizaciones y el changelog. */
 @Composable
@@ -51,11 +64,12 @@ fun SettingsScreen() {
     LaunchedEffect(Unit) { controller.checkIfIdle() }
 
     LazyColumn(
+        state = androidx.compose.foundation.lazy.rememberLazyListState(),
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 40.dp, top = 30.dp, end = 40.dp, bottom = 40.dp),
         verticalArrangement = Arrangement.spacedBy(18.dp),
     ) {
-        item {
+        item(contentType = "settings-header") {
             Column {
                 Text(
                     "Ajustes",
@@ -70,8 +84,9 @@ fun SettingsScreen() {
                 )
             }
         }
-        item { UpdatesCard(controller, estado) }
-        item { AboutCard(controller) }
+        item(contentType = "updates-card") { UpdatesCard(controller, estado) }
+        item(contentType = "playback-card") { PlaybackCard() }
+        item(contentType = "about-card") { AboutCard(controller) }
     }
 }
 
@@ -283,6 +298,97 @@ private fun AboutCard(controller: UpdateController) {
             )
             Text(
                 "Cliente libre y multiplataforma. Las actualizaciones se consultan y descargan únicamente de los releases oficiales de github.com/Akiro9982/Xuper-KMP.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+/** Preferencias de reproducción: idioma de audio, tamaño de subtítulos y caché de imágenes. */
+@OptIn(androidx.tv.material3.ExperimentalTvMaterial3Api::class)
+@Composable
+private fun PlaybackCard() {
+    var audio by remember { mutableStateOf(WatchStore.audioLanguage) }
+    var escala by remember { mutableFloatStateOf(WatchStore.subtitleScale) }
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+    ) {
+        Column(
+            modifier = Modifier.padding(24.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    Icons.Filled.Audiotrack,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(30.dp),
+                )
+                Spacer(Modifier.width(12.dp))
+                Column {
+                    Text("Reproducción", style = MaterialTheme.typography.titleLarge)
+                    Text(
+                        "Idioma de audio y subtítulos para los próximos vídeos",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            Text("Idioma de audio preferido", style = MaterialTheme.typography.titleSmall)
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                FilterChip(
+                    selected = audio == AudioTracks.LATINO,
+                    onClick = {
+                        audio = AudioTracks.LATINO
+                        WatchStore.audioLanguage = AudioTracks.LATINO
+                    },
+                    colors = tvChipColors(),
+                    content = { Text("Latino") },
+                )
+                FilterChip(
+                    selected = audio == AudioTracks.ESPANOL,
+                    onClick = {
+                        audio = AudioTracks.ESPANOL
+                        WatchStore.audioLanguage = AudioTracks.ESPANOL
+                    },
+                    colors = tvChipColors(),
+                    content = { Text("Español") },
+                )
+            }
+            Text("Tamaño de subtítulos", style = MaterialTheme.typography.titleSmall)
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                listOf(0.85f to "85 %", 1f to "100 %", 1.25f to "125 %", 1.5f to "150 %")
+                    .forEach { (valor, etiqueta) ->
+                        FilterChip(
+                            selected = escala == valor,
+                            onClick = {
+                                escala = valor
+                                WatchStore.subtitleScale = valor
+                            },
+                            colors = tvChipColors(),
+                            content = { Text(etiqueta) },
+                        )
+                    }
+            }
+            TvActionButton(
+                label = "Limpiar caché de imágenes",
+                onClick = {
+                    scope.launch {
+                        runCatching {
+                            val loader = SingletonImageLoader.get(context)
+                            loader.memoryCache?.clear()
+                            loader.diskCache?.clear()
+                        }
+                    }
+                },
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Text(
+                "Borra los pósters guardados; se volverán a descargar al navegar.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

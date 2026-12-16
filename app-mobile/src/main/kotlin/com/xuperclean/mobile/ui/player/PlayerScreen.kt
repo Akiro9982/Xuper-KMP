@@ -53,6 +53,8 @@ import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -69,6 +71,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -101,6 +104,7 @@ import com.xuperclean.mobile.diag.Diag
 import com.xuperclean.mobile.data.XuperRepository
 import com.xuperclean.mobile.net.NetProvider
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /** Qué reproducir (el stream se resuelve al abrir: los tickets caducan). */
 sealed interface PlayerPayload {
@@ -144,9 +148,17 @@ sealed interface PlayerPayload {
  * - botón inmersivo (oculta barras del sistema) y cierre
  * - un solo player por pantalla, liberación garantizada
  */
-@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@OptIn(
+    androidx.compose.material3.ExperimentalMaterial3Api::class,
+    androidx.media3.common.util.UnstableApi::class,
+)
 @Composable
-fun PlayerScreen(payload: PlayerPayload, onClose: () -> Unit) {
+fun PlayerScreen(
+    payload: PlayerPayload,
+    onClose: () -> Unit,
+    /** Reproduce otro capítulo de la misma serie (anterior/siguiente de la barra). */
+    onCambiarEpisodio: (PlayerPayload.Episode) -> Unit,
+) {
     val context = LocalContext.current
     Diag.init(context.applicationContext)
     PlaybackPrefs.init(context)
@@ -200,7 +212,7 @@ fun PlayerScreen(payload: PlayerPayload, onClose: () -> Unit) {
     }
     var subtitulos by remember(payload) { mutableStateOf<List<SubtitleTrack>>(emptyList()) }
     var pistaSub by remember(payload) { mutableStateOf<String?>(null) }
-    var escalaSub by remember(payload) { mutableFloatStateOf(1f) }
+    var escalaSub by remember(payload) { mutableFloatStateOf(com.xuperclean.mobile.data.WatchStore.subtitleScale) }
     var verAjustes by remember { mutableStateOf(false) }
     var playerView by remember { mutableStateOf<PlayerView?>(null) }
     // Modo de vídeo y generación del motor: cambiarlos recrea el ExoPlayer con otro
@@ -218,6 +230,54 @@ fun PlayerScreen(payload: PlayerPayload, onClose: () -> Unit) {
         mutableStateOf<com.xuperclean.core.model.EpisodeInfo?>(null)
     }
     var ultimoGuardado by remember(payload) { mutableLongStateOf(0L) }
+
+    // Saltar de episodio dentro del reproductor: índice plano de TODA la serie,
+    // construido de forma perezosa la primera vez que se pulsa anterior/siguiente y
+    // cacheado por serie (sobrevive a cada cambio de payload en esta sesión).
+    val claveSerie = remember(payload) {
+        when (val k = payload) {
+            is PlayerPayload.Episode -> k.serieKey ?: k.asset.alias
+            is PlayerPayload.Vod -> k.asset.alias.takeIf { k.asset.isSeries }
+            is PlayerPayload.Live -> null
+        }
+    }
+    val esEpisodio = payload is PlayerPayload.Episode ||
+        (payload is PlayerPayload.Vod && payload.asset.isSeries)
+    var indiceSerie by remember(claveSerie) {
+        mutableStateOf<List<com.xuperclean.core.EpisodioSerie>?>(null)
+    }
+    val alcanceEpisodios = rememberCoroutineScope()
+
+    fun saltarEpisodio(delta: Int) {
+        if (!esEpisodio) return
+        val capituloActual = payload as? PlayerPayload.Episode
+        val ep = episodioActual ?: capituloActual?.episode
+        alcanceEpisodios.launch {
+            val base = when (val k = payload) {
+                is PlayerPayload.Episode -> k.asset
+                is PlayerPayload.Vod -> k.asset
+                is PlayerPayload.Live -> null
+            } ?: return@launch
+            val lista = indiceSerie
+                ?: XuperRepository.episodiosSerie(base).also { indiceSerie = it }
+            val temporadaRef = capituloActual?.temporada
+                ?: com.xuperclean.core.SeriesGrouping.seasonNumber(base.name)
+            val idx = com.xuperclean.core.indiceEpisodio(
+                lista, ep?.contentId, temporadaRef, ep?.seriesNumber,
+            )
+            if (idx < 0) return@launch
+            val destino = lista.getOrNull(idx + delta) ?: return@launch
+            onCambiarEpisodio(
+                PlayerPayload.Episode(
+                    asset = destino.season,
+                    episode = destino.episode,
+                    tituloSerie = capituloActual?.tituloSerie ?: payload.title,
+                    temporada = destino.temporada,
+                    serieKey = capituloActual?.serieKey ?: claveSerie,
+                ),
+            )
+        }
+    }
     // Recuperación automática ante cortes de red o del decodificador (#12).
     var reintentando by remember(payload) { mutableIntStateOf(0) }
     var reintento by remember(payload) { mutableIntStateOf(0) }
@@ -241,6 +301,7 @@ fun PlayerScreen(payload: PlayerPayload, onClose: () -> Unit) {
             type = if (asset.isSeries) "0" else "1",
             isSeries = asset.isSeries,
             posterUrl = asset.posterList.firstOrNull()?.fileUrl,
+            posterCandidatas = asset.posterList.filter { it.fileUrl != null }.take(8),
             episodeId = ep?.contentId,
             episodeNumber = ep?.seriesNumber,
             episodeName = ep?.name,
@@ -417,7 +478,7 @@ fun PlayerScreen(payload: PlayerPayload, onClose: () -> Unit) {
                     // Buffer profundo: los CDN del portal entregan segmentos irregulares (#1).
                     .setBufferDurationsMs(
                         15_000, // mínimo antes de reproducir
-                        120_000, // máximo en memoria: banda de búfer visible y margen ante cortes
+                        60_000, // máximo en memoria (antes 120 s): margen ante cortes sin disparar la RAM
                         2_500,  // arranque
                         5_000,  // tras un rebuffer
                     )
@@ -425,6 +486,12 @@ fun PlayerScreen(payload: PlayerPayload, onClose: () -> Unit) {
             )
             .build()
             .apply {
+                // Tope de resolución: decodificar 4K en gama baja/media quema batería y
+                // no aporta en pantallas de móvil/TV habituales (1080p basta).
+                trackSelectionParameters =
+                    androidx.media3.common.TrackSelectionParameters.Builder()
+                        .setMaxVideoSize(1920, 1080)
+                        .build()
                 addAnalyticsListener(diagnostico)
                 addListener(object : Player.Listener {
                     override fun onPlayerError(error: PlaybackException) {
@@ -915,7 +982,6 @@ fun PlayerScreen(payload: PlayerPayload, onClose: () -> Unit) {
                 )
             }
             bufferedMs = player.bufferedPosition.coerceAtLeast(positionMs)
-            isPlaying = player.isPlaying
             if (!isLive && durationMs > 0 &&
                 kotlin.math.abs(positionMs - ultimoGuardado) >= 15_000
             ) {
@@ -926,6 +992,19 @@ fun PlayerScreen(payload: PlayerPayload, onClose: () -> Unit) {
                 sliderPos = positionMs.toFloat() / durationMs
             }
         }
+    }
+
+    // `isPlaying` por listener, no por sondeo: el sondeo de 500 ms ya no invalida
+    // el árbol por este estado (solo cambia en play/pausa reales).
+    DisposableEffect(player) {
+        val listener = object : Player.Listener {
+            override fun onIsPlayingChanged(playing: Boolean) {
+                isPlaying = playing
+            }
+        }
+        player.addListener(listener)
+        isPlaying = player.isPlaying
+        onDispose { player.removeListener(listener) }
     }
 
     LaunchedEffect(controlsVisible, interactionTick, isPlaying, dragging, verAjustes, errorMsg) {
@@ -1183,48 +1262,23 @@ fun PlayerScreen(payload: PlayerPayload, onClose: () -> Unit) {
                         color = MaterialTheme.colorScheme.error,
                     )
                 } else {
-                    Slider(
-                        value = sliderPos,
-                        onValueChange = {
+                    // Progreso confinado en su propia sección: el sondeo de 500 ms solo
+                    // recompone el slider y los tiempos, no los controles ni el overlay.
+                    PlayerProgressControls(
+                        sliderPos = { sliderPos },
+                        onSliderChange = {
                             touchControls()
                             dragging = true
                             sliderPos = it
                         },
-                        onValueChangeFinished = {
+                        onSliderFinished = {
                             dragging = false
                             player.seekTo((sliderPos * durationMs).toLong())
                         },
-                        enabled = durationMs > 0,
-                        colors = SliderDefaults.colors(
-                            thumbColor = MaterialTheme.colorScheme.primary,
-                            activeTrackColor = MaterialTheme.colorScheme.primary,
-                            inactiveTrackColor = Color.White.copy(alpha = 0.25f),
-                        ),
-                        track = { estado ->
-                            PistaConBuffer(
-                                fraccionReproducida = estado.value,
-                                fraccionBuffer = if (durationMs > 0) {
-                                    bufferedMs.toFloat() / durationMs
-                                } else 0f,
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                        },
-                        modifier = Modifier.fillMaxWidth(),
+                        positionMs = { positionMs },
+                        durationMs = { durationMs },
+                        bufferedMs = { bufferedMs },
                     )
-                    Row {
-                        Text(
-                            formatTime(positionMs),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = Color.White.copy(alpha = 0.8f),
-                        )
-                        Spacer(Modifier.size(0.dp))
-                        Text(
-                            if (durationMs > 0) formatTime(durationMs) else "--:--",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = Color.White.copy(alpha = 0.8f),
-                            modifier = Modifier.align(Alignment.CenterVertically).padding(start = 8.dp),
-                        )
-                    }
                 }
                 Spacer(Modifier.height(6.dp))
                 Row(
@@ -1232,6 +1286,14 @@ fun PlayerScreen(payload: PlayerPayload, onClose: () -> Unit) {
                     horizontalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterHorizontally),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
+                // Saltar de capítulo: cruzan de temporada sola (índice plano ordenado).
+                if (esEpisodio) IconButton(onClick = { touchControls(); saltarEpisodio(-1) }) {
+                    Icon(
+                        Icons.Filled.SkipPrevious,
+                        "Episodio anterior",
+                        tint = MaterialTheme.colorScheme.primary,
+                    )
+                }
                 if (!isLive) IconButton(
                     enabled = durationMs > 0,
                     onClick = { touchControls(); player.seekTo((player.currentPosition - 10_000).coerceAtLeast(0)) },
@@ -1254,6 +1316,13 @@ fun PlayerScreen(payload: PlayerPayload, onClose: () -> Unit) {
                     onClick = { touchControls(); player.seekTo((player.currentPosition + 10_000).coerceAtMost(durationMs)) },
                 ) {
                     Icon(Icons.Filled.Forward10, "Avanzar 10 segundos", tint = MaterialTheme.colorScheme.primary)
+                }
+                if (esEpisodio) IconButton(onClick = { touchControls(); saltarEpisodio(1) }) {
+                    Icon(
+                        Icons.Filled.SkipNext,
+                        "Episodio siguiente",
+                        tint = MaterialTheme.colorScheme.primary,
+                    )
                 }
                 }
             }
@@ -1278,7 +1347,10 @@ fun PlayerScreen(payload: PlayerPayload, onClose: () -> Unit) {
             },
             onIdioma = { codigo -> aplicarIdioma(codigo) },
             onSubtitulo = { pistaSub = it },
-            onEscala = { escalaSub = it },
+            onEscala = {
+                escalaSub = it
+                com.xuperclean.mobile.data.WatchStore.subtitleScale = it
+            },
             onModoVideo = { nuevo ->
                 if (nuevo != modoVideo) {
                     Diag.i("Vídeo: modo elegido a mano: $nuevo")
@@ -1337,6 +1409,53 @@ fun PlayerScreen(payload: PlayerPayload, onClose: () -> Unit) {
  * El gris representa lo que está en memoria (se puede avanzar sin cortes) y el
  * violeta lo reproducido; así se ve de un vistazo cuánto hay por delante.
  */
+/** Slider y tiempos: lee los estados en cada tick dentro de esta sección (recomposición confinada). */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@Composable
+private fun PlayerProgressControls(
+    sliderPos: () -> Float,
+    onSliderChange: (Float) -> Unit,
+    onSliderFinished: () -> Unit,
+    positionMs: () -> Long,
+    durationMs: () -> Long,
+    bufferedMs: () -> Long,
+) {
+    val dur = durationMs()
+    Slider(
+        value = sliderPos(),
+        onValueChange = onSliderChange,
+        onValueChangeFinished = onSliderFinished,
+        enabled = dur > 0,
+        colors = SliderDefaults.colors(
+            thumbColor = MaterialTheme.colorScheme.primary,
+            activeTrackColor = MaterialTheme.colorScheme.primary,
+            inactiveTrackColor = Color.White.copy(alpha = 0.25f),
+        ),
+        track = { estado ->
+            PistaConBuffer(
+                fraccionReproducida = estado.value,
+                fraccionBuffer = if (dur > 0) bufferedMs().toFloat() / dur else 0f,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        },
+        modifier = Modifier.fillMaxWidth(),
+    )
+    Row {
+        Text(
+            formatTime(positionMs()),
+            style = MaterialTheme.typography.labelMedium,
+            color = Color.White.copy(alpha = 0.8f),
+        )
+        Spacer(Modifier.size(0.dp))
+        Text(
+            if (dur > 0) formatTime(dur) else "--:--",
+            style = MaterialTheme.typography.labelMedium,
+            color = Color.White.copy(alpha = 0.8f),
+            modifier = Modifier.align(Alignment.CenterVertically).padding(start = 8.dp),
+        )
+    }
+}
+
 @Composable
 private fun PistaConBuffer(
     fraccionReproducida: Float,
@@ -1752,6 +1871,7 @@ private fun codigosDeAudio(audioInfo: String?): List<String> {
  * castellano) no las distingue. La etiqueta se completa con la POSICIÓN dentro del
  * `audioInfo`, que es el mismo orden del PMT y lo único que permite separarlas.
  */
+@OptIn(androidx.media3.common.util.UnstableApi::class)
 private fun pistasDeAudio(player: Player, codigos: List<String>): List<PistaAudio> {
     val grupos = player.currentTracks.groups.filter {
         it.type == androidx.media3.common.C.TRACK_TYPE_AUDIO

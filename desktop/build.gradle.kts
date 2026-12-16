@@ -2,9 +2,9 @@ import org.jetbrains.compose.desktop.application.dsl.TargetFormat
 import java.util.Properties
 
 plugins {
-    id("org.jetbrains.kotlin.jvm")
-    id("org.jetbrains.kotlin.plugin.compose")
-    id("org.jetbrains.compose")
+    alias(libs.plugins.kotlin.jvm)
+    alias(libs.plugins.kotlin.compose)
+    alias(libs.plugins.compose.multiplatform)
 }
 
 val versionProps = Properties().apply {
@@ -47,23 +47,49 @@ dependencies {
     implementation(compose.material3)
     implementation(compose.materialIconsExtended)
 
-    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-swing:1.10.2")
+    implementation(libs.kotlinx.coroutines.swing)
 
     // Red (portal, imágenes) + DNS resiliente
-    implementation("com.squareup.okhttp3:okhttp:5.2.1")
-    implementation("io.coil-kt.coil3:coil-compose:3.6.3")
-    implementation("io.coil-kt.coil3:coil-network-okhttp:3.6.3")
+    implementation(libs.okhttp.desktop)
+    implementation(libs.coil.compose)
+    implementation(libs.coil.network.okhttp)
 
     // HWND para embeber mpv
-    implementation("net.java.dev.jna:jna-platform:5.17.0")
+    implementation(libs.jna.platform)
 
     // Pruebas de la lógica de pantalla completa (sin ventana real)
     testImplementation(kotlin("test"))
-    testImplementation("junit:junit:4.13.2")
+    testImplementation(libs.junit4)
 }
 
 tasks.test {
     useJUnit()
+}
+
+// Herramientas de diagnóstico/sonda (DesktopProbeLauncher, TestMpv, Diagnose...):
+// compilan contra main pero NO viajan en el artefacto empaquetado (jpackage).
+// Directorio: src/tools/kotlin. Las tareas JavaExec de abajo usan su runtimeClasspath.
+val toolsSourceSet = sourceSets.create("tools") {
+    compileClasspath += sourceSets["main"].output
+    compileClasspath += sourceSets["main"].compileClasspath
+    runtimeClasspath += output
+    runtimeClasspath += sourceSets["main"].runtimeClasspath
+}
+
+kotlin {
+    sourceSets {
+        named("tools") {
+            kotlin.srcDir("src/tools/kotlin")
+        }
+    }
+}
+
+// Las sondas usan miembros `internal` de main (traza, scripts del instalador...):
+// -Xfriend-paths los ve como del mismo módulo sin hacerlos públicos.
+tasks.named<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>("compileToolsKotlin") {
+    compilerOptions.freeCompilerArgs.add(
+        "-Xfriend-paths=${sourceSets["main"].output.classesDirs.files.joinToString(",") { it.absolutePath }}",
+    )
 }
 
 /** Prueba aislada del reproductor mpv (ventana + stream real + seek). */
@@ -71,7 +97,7 @@ tasks.register<JavaExec>("runMpvTest") {
     group = "verification"
     description = "Reproduce un stream VOD real en mpv embebido y verifica decodificación"
     mainClass.set("com.xuperclean.desktop.TestMpvKt")
-    classpath = sourceSets["main"].runtimeClasspath
+    classpath = sourceSets["tools"].runtimeClasspath
     jvmArgs("--enable-native-access=ALL-UNNAMED")
 }
 
@@ -79,7 +105,7 @@ tasks.register<JavaExec>("printVodUrl") {
     group = "verification"
     description = "Imprime una URL VOD válida para pruebas manuales de mpv"
     mainClass.set("com.xuperclean.desktop.tools.PrintUrlKt")
-    classpath = sourceSets["main"].runtimeClasspath
+    classpath = sourceSets["tools"].runtimeClasspath
 }
 
 /**
@@ -94,9 +120,9 @@ tasks.register<JavaExec>("fullscreenProbe") {
     group = "verification"
     description = "Comprueba la pantalla completa del reproductor en un escritorio oculto"
     mainClass.set("com.xuperclean.desktop.tools.DesktopProbeLauncherKt")
-    classpath = sourceSets["main"].runtimeClasspath
+    classpath = sourceSets["tools"].runtimeClasspath
     jvmArgs("--enable-native-access=ALL-UNNAMED")
-    systemProperty("xuper.probe.classpath", sourceSets["main"].runtimeClasspath.asPath)
+    systemProperty("xuper.probe.classpath", sourceSets["tools"].runtimeClasspath.asPath)
     if (providers.gradleProperty("legacy").isPresent) args("--legacy")
 }
 
@@ -110,9 +136,9 @@ tasks.register<JavaExec>("playerProbe") {
     group = "verification"
     description = "Reproduce un canal real y comprueba la pantalla completa en un escritorio oculto"
     mainClass.set("com.xuperclean.desktop.tools.DesktopProbeLauncherKt")
-    classpath = sourceSets["main"].runtimeClasspath
+    classpath = sourceSets["tools"].runtimeClasspath
     jvmArgs("--enable-native-access=ALL-UNNAMED")
-    systemProperty("xuper.probe.classpath", sourceSets["main"].runtimeClasspath.asPath)
+    systemProperty("xuper.probe.classpath", sourceSets["tools"].runtimeClasspath.asPath)
     args("--player")
 }
 
@@ -125,9 +151,9 @@ tasks.register<JavaExec>("updateProbe") {
     group = "verification"
     description = "Audita el instalador de actualizaciones de escritorio en un escritorio oculto"
     mainClass.set("com.xuperclean.desktop.tools.DesktopProbeLauncherKt")
-    classpath = sourceSets["main"].runtimeClasspath
+    classpath = sourceSets["tools"].runtimeClasspath
     jvmArgs("--enable-native-access=ALL-UNNAMED")
-    systemProperty("xuper.probe.classpath", sourceSets["main"].runtimeClasspath.asPath)
+    systemProperty("xuper.probe.classpath", sourceSets["tools"].runtimeClasspath.asPath)
     args("--update")
     providers.gradleProperty("realMsi").orNull?.let { args("--real=$it") }
 }
@@ -136,14 +162,14 @@ tasks.register<JavaExec>("liveInfo") {
     group = "verification"
     description = "Muestra los campos disponibles en el catálogo de TV en vivo"
     mainClass.set("com.xuperclean.desktop.tools.LiveInfoKt")
-    classpath = sourceSets["main"].runtimeClasspath
+    classpath = sourceSets["tools"].runtimeClasspath
 }
 
 tasks.register<JavaExec>("diagnose") {
     group = "verification"
     description = "Diagnóstico del portal: columnas, CDNs de directo y variantes VOD"
     mainClass.set("com.xuperclean.desktop.tools.DiagnoseKt")
-    classpath = sourceSets["main"].runtimeClasspath
+    classpath = sourceSets["tools"].runtimeClasspath
 }
 
 compose.desktop {

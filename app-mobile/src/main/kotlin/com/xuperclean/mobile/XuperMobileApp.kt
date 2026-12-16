@@ -12,6 +12,7 @@ import coil3.request.allowRgb565
 import coil3.request.crossfade
 import com.xuperclean.mobile.net.NetProvider
 import com.xuperclean.mobile.update.AppUpdates
+import kotlinx.coroutines.Dispatchers
 
 /**
  * Application móvil: mismo criterio de gama baja que la app TV.
@@ -40,5 +41,9 @@ class XuperMobileApp : Application(), SingletonImageLoader.Factory {
             }
             .allowRgb565(true)
             .crossfade(false)
+            // Igual que TV: en un móvil modesto no conviene que media fila de
+            // pósters se decodifique a la vez mientras se hace scroll.
+            .fetcherCoroutineContext(Dispatchers.IO.limitedParallelism(4))
+            .decoderCoroutineContext(Dispatchers.IO.limitedParallelism(2))
             .build()
 }

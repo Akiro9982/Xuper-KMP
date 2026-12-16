@@ -15,26 +15,42 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Surface
-import androidx.tv.material3.Button
 import com.xuperclean.core.WatchProgress
 import com.xuperclean.core.model.NextColumnsData
 import com.xuperclean.core.model.VodAsset
+import com.xuperclean.core.model.heroDestacado
+import com.xuperclean.core.ui.textoErrorAmable
 import com.xuperclean.tv.data.WatchStore
 import com.xuperclean.tv.data.XuperRepository
+import com.xuperclean.tv.ui.common.ErrorState
 import com.xuperclean.tv.ui.common.EmptyState
 import com.xuperclean.tv.ui.common.LoadingState
 import com.xuperclean.tv.ui.common.PosterImage
-import com.xuperclean.tv.ui.common.UiState
+import com.xuperclean.core.ui.UiState
 import com.xuperclean.tv.ui.common.rememberAsync
 import com.xuperclean.tv.ui.theme.tvFocusBorder
 
@@ -49,11 +65,19 @@ private val HeroScrim = Brush.verticalGradient(
 fun DestacadosScreen(
     onOpenAsset: (VodAsset) -> Unit,
     onResume: (WatchProgress) -> Unit = { onOpenAsset(it.toVodAsset()) },
+    alIrAVivo: () -> Unit = {},
 ) {
-    when (val state = rememberAsync("home-rows") { XuperRepository.homeRows() }) {
+    // Contador de reintentos: al cambiar, la clave de rememberAsync recarga.
+    var intento by remember { mutableIntStateOf(0) }
+    when (val state = rememberAsync("home-rows-$intento") { XuperRepository.homeRows() }) {
         is UiState.Loading -> LoadingState(Modifier.fillMaxSize())
-        is UiState.Error -> EmptyState(
-            "No se pudo cargar el catálogo:\n${state.message}", Modifier.fillMaxSize())
+        is UiState.Error -> ErrorState(
+            mensaje = textoErrorAmable(state.message),
+            onReintentar = { intento++ },
+            modifier = Modifier.fillMaxSize(),
+            accionSecundaria = "Ir a TV en vivo",
+            onAccionSecundaria = alIrAVivo,
+        )
         is UiState.Ready -> HomeContent(state.value, onOpenAsset, onResume)
     }
 }
@@ -64,22 +88,48 @@ private fun HomeContent(
     onOpenAsset: (VodAsset) -> Unit,
     onResume: (WatchProgress) -> Unit,
 ) {
-    val filas = data.recommendList.filter { it.assetList.isNotEmpty() }
-    val hero = filas.firstOrNull()?.assetList?.firstOrNull()
+    val filas = remember(data) { data.recommendList.filter { it.assetList.isNotEmpty() } }
+    val hero = remember(data) {
+        data.recommendList.asSequence()
+            .flatMap { it.assetList.asSequence() }
+            .toList()
+            .heroDestacado()
+    }
     val continuar = remember { WatchStore.resumable() }
+    // Scroll y foco guardables: al volver de un detalle se reentra donde se estaba.
+    // `focoPendiente` se consume una sola vez (la primera tarjeta destino gana).
+    val listState = rememberLazyListState()
+    var focoGuardado by rememberSaveable { mutableStateOf<String?>(null) }
+    var focoPendiente by remember { mutableStateOf(true) }
+    val consumirFoco: () -> Boolean = {
+        if (focoPendiente) {
+            focoPendiente = false
+            true
+        } else {
+            false
+        }
+    }
+    val alEnfocar: (String) -> Unit = { focoGuardado = it }
 
     LazyColumn(
+        state = listState,
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(18.dp),
     ) {
         if (hero != null) {
-            item(key = "hero") {
-                HeroCard(asset = hero, onOpenAsset = onOpenAsset)
+            item(key = "hero", contentType = "hero") {
+                HeroCard(
+                    asset = hero,
+                    onOpenAsset = onOpenAsset,
+                    focoGuardado = focoGuardado,
+                    consumirFoco = consumirFoco,
+                    alEnfocar = alEnfocar,
+                )
             }
         }
         if (continuar.isNotEmpty()) {
-            item(key = "continue") {
+            item(key = "continue", contentType = "continue-row") {
                 Column {
                     Text(
                         text = "Continuar viendo",
@@ -88,18 +138,25 @@ private fun HomeContent(
                         modifier = Modifier.padding(start = 32.dp, bottom = 10.dp),
                     )
                     LazyRow(
+                        state = rememberLazyListState(),
                         contentPadding = PaddingValues(horizontal = 32.dp),
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        items(continuar, key = { it.assetId }) { item ->
-                            ContinueCard(item = item, onResume = onResume)
+                        items(continuar, key = { it.assetId }, contentType = { "continue-card" }) { item ->
+                            ContinueCard(
+                                item = item,
+                                onResume = onResume,
+                                focoGuardado = focoGuardado,
+                                consumirFoco = consumirFoco,
+                                alEnfocar = alEnfocar,
+                            )
                         }
                     }
                 }
             }
         }
         filas.forEach { fila ->
-            item(key = "row-${fila.id}") {
+            item(key = "row-${fila.id}", contentType = "poster-row") {
                 Column {
                     Text(
                         text = fila.name ?: "",
@@ -108,28 +165,53 @@ private fun HomeContent(
                         modifier = Modifier.padding(start = 32.dp, bottom = 10.dp),
                     )
                     LazyRow(
+                        state = rememberLazyListState(),
                         contentPadding = PaddingValues(horizontal = 32.dp),
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        items(fila.assetList, key = { it.contentId }) { asset ->
-                            RowCard(asset = asset, onOpenAsset = onOpenAsset)
+                        items(fila.assetList, key = { it.contentId }, contentType = { "poster" }) { asset ->
+                            RowCard(
+                                asset = asset,
+                                onOpenAsset = onOpenAsset,
+                                focoGuardado = focoGuardado,
+                                consumirFoco = consumirFoco,
+                                alEnfocar = alEnfocar,
+                            )
                         }
                     }
                 }
             }
         }
-        item(key = "spacer") { Spacer(Modifier.height(24.dp)) }
+        item(key = "spacer", contentType = "spacer") { Spacer(Modifier.height(24.dp)) }
     }
 }
 
 @Composable
-private fun HeroCard(asset: VodAsset, onOpenAsset: (VodAsset) -> Unit) {
+private fun HeroCard(
+    asset: VodAsset,
+    onOpenAsset: (VodAsset) -> Unit,
+    focoGuardado: String?,
+    consumirFoco: () -> Boolean,
+    alEnfocar: (String) -> Unit,
+) {
+    val foco = remember { FocusRequester() }
+    LaunchedEffect(Unit) {
+        if ((focoGuardado == null || focoGuardado == asset.contentId) && consumirFoco()) {
+            runCatching { foco.requestFocus() }
+        }
+    }
+    // Un único objetivo focuseable: la propia tarjeta («Ver ahora» es solo el rótulo
+    // visual). Antes convivían el Surface pulsable y un Button interior, dos paradas
+    // de foco para la misma acción.
     Surface(
         onClick = { onOpenAsset(asset) },
         modifier = Modifier
             .padding(horizontal = 32.dp)
             .fillMaxWidth()
-            .height(300.dp),
+            .height(300.dp)
+            .focusRequester(foco)
+            .onFocusChanged { if (it.isFocused) alEnfocar(asset.contentId) }
+            .semantics { contentDescription = "Ver ahora: ${asset.name}" },
         border = tvFocusBorder(grosor = 4.dp),
     ) {
         Box {
@@ -159,8 +241,17 @@ private fun HeroCard(asset: VodAsset, onOpenAsset: (VodAsset) -> Unit) {
                     }
                 }
                 Spacer(Modifier.width(16.dp))
-                Button(onClick = { onOpenAsset(asset) }) {
-                    Text("Ver ahora")
+                Box(
+                    Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(MaterialTheme.colorScheme.primary)
+                        .padding(horizontal = 20.dp, vertical = 10.dp),
+                ) {
+                    Text(
+                        "Ver ahora",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onPrimary,
+                    )
                 }
             }
         }
@@ -169,8 +260,20 @@ private fun HeroCard(asset: VodAsset, onOpenAsset: (VodAsset) -> Unit) {
 
 /** Tarjeta de «Continuar viendo»: póster, capítulo y barra de avance (#8). */
 @Composable
-private fun ContinueCard(item: WatchProgress, onResume: (WatchProgress) -> Unit) {
+private fun ContinueCard(
+    item: WatchProgress,
+    onResume: (WatchProgress) -> Unit,
+    focoGuardado: String?,
+    consumirFoco: () -> Boolean,
+    alEnfocar: (String) -> Unit,
+) {
     val asset = remember(item) { item.toVodAsset() }
+    val foco = remember { FocusRequester() }
+    LaunchedEffect(Unit) {
+        if (focoGuardado == item.assetId && consumirFoco()) {
+            runCatching { foco.requestFocus() }
+        }
+    }
     val subtitulo = listOfNotNull(
         item.episodeLabel,
         if (item.remainingMinutes > 0) "${item.remainingMinutes} min" else null,
@@ -180,7 +283,9 @@ private fun ContinueCard(item: WatchProgress, onResume: (WatchProgress) -> Unit)
         onClick = { onResume(item) },
         modifier = Modifier
             .height(150.dp)
-            .width(266.dp),
+            .width(266.dp)
+            .focusRequester(foco)
+            .onFocusChanged { if (it.isFocused) alEnfocar(item.assetId) },
         border = tvFocusBorder(),
     ) {
         Box {
@@ -211,12 +316,26 @@ private fun ContinueCard(item: WatchProgress, onResume: (WatchProgress) -> Unit)
 
 /** Tarjeta de fila: tamaño fijo (16:9) para no medir imágenes enormes. */
 @Composable
-private fun RowCard(asset: VodAsset, onOpenAsset: (VodAsset) -> Unit) {
+private fun RowCard(
+    asset: VodAsset,
+    onOpenAsset: (VodAsset) -> Unit,
+    focoGuardado: String?,
+    consumirFoco: () -> Boolean,
+    alEnfocar: (String) -> Unit,
+) {
+    val foco = remember { FocusRequester() }
+    LaunchedEffect(Unit) {
+        if (focoGuardado == asset.contentId && consumirFoco()) {
+            runCatching { foco.requestFocus() }
+        }
+    }
     Surface(
         onClick = { onOpenAsset(asset) },
         modifier = Modifier
             .height(150.dp)
-            .width(266.dp),
+            .width(266.dp)
+            .focusRequester(foco)
+            .onFocusChanged { if (it.isFocused) alEnfocar(asset.contentId) },
         border = tvFocusBorder(),
     ) {
         PosterImage(asset = asset, modifier = Modifier.fillMaxSize(), showTitle = true, light = true)

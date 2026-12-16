@@ -1,7 +1,5 @@
-package com.xuperclean.mobile.net
+package com.xuperclean.core.net
 
-import com.xuperclean.core.net.HttpEngine
-import com.xuperclean.core.net.HttpResult
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
@@ -11,10 +9,14 @@ import okhttp3.RequestBody.Companion.toRequestBody
 
 /**
  * Motor HTTP para el core basado en OkHttp (con DNS resiliente DoH).
- * Reutiliza el cliente compartido de NetProvider (mismo pool de conexiones).
+ * Reutiliza el cliente compartido de la app (mismo pool de conexiones).
+ *
+ * [debugLog] solo recibe la línea de estado (`POST url -> 200`) y solo si la app
+ * decide registrarla (en Android, solo en build debug); nunca cabeceras ni cuerpos.
  */
-class OkHttpEngine(
-    private val client: OkHttpClient = NetProvider.okHttpClient,
+public class OkHttpEngine(
+    private val client: OkHttpClient,
+    private val debugLog: ((String) -> Unit)? = null,
 ) : HttpEngine {
 
     override suspend fun post(url: String, headers: Map<String, String>, body: ByteArray): HttpResult =
@@ -32,13 +34,11 @@ class OkHttpEngine(
         val builder = Request.Builder().url(url)
         headers.forEach { (k, v) -> builder.header(k, v) }
         if (body != null) builder.post(body) else builder.get()
-        android.util.Log.d(
-            "XuperNet",
-            "$method $url headers=${headers.entries.joinToString { "${it.key}=${it.value.take(30)}" }}",
-        )
+        // Sin logs de cabeceras ni cuerpos en release: llevan licencias/tokens y
+        // allocan en cada petición. Solo el código HTTP, y solo si hay debugLog.
         client.newCall(builder.build()).execute().use { resp ->
             val bytes = resp.body?.bytes() ?: ByteArray(0)
-            android.util.Log.d("XuperNet", "resp ${resp.code}: ${bytes.decodeToString().take(240)}")
+            debugLog?.invoke("$method $url -> ${resp.code}")
             HttpResult(
                 status = resp.code,
                 headers = resp.headers.toMap(),

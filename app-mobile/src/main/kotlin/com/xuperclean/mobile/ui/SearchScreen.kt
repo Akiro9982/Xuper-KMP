@@ -13,14 +13,21 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -30,16 +37,20 @@ import com.xuperclean.core.SearchResult
 import com.xuperclean.core.SeriesGrouping
 import com.xuperclean.core.model.VodAsset
 import com.xuperclean.mobile.data.XuperRepository
+import com.xuperclean.core.ui.textoErrorAmable
 import com.xuperclean.mobile.ui.common.EmptyState
+import com.xuperclean.mobile.ui.common.ErrorState
 import com.xuperclean.mobile.ui.common.LoadingState
 import com.xuperclean.mobile.ui.common.PosterImage
-import com.xuperclean.mobile.ui.common.UiState
+import com.xuperclean.core.ui.UiState
 import com.xuperclean.mobile.ui.common.rememberAsync
 
 @Composable
 fun SearchScreen(onOpenAsset: (VodAsset) -> Unit) {
-    var query by remember { mutableStateOf("") }
-    var submitted by remember { mutableStateOf("") }
+    // Consulta y último término buscado guardables: cambiar de pestaña no borra la búsqueda.
+    var query by rememberSaveable { mutableStateOf("") }
+    var submitted by rememberSaveable { mutableStateOf("") }
+    var intento by remember { mutableIntStateOf(0) }
 
     Column(Modifier.fillMaxSize()) {
         Header("Buscar")
@@ -48,6 +59,18 @@ fun SearchScreen(onOpenAsset: (VodAsset) -> Unit) {
             onValueChange = { query = it },
             label = { Text("Películas y series") },
             singleLine = true,
+            trailingIcon = {
+                if (query.isNotEmpty()) {
+                    IconButton(
+                        onClick = {
+                            query = ""
+                            submitted = ""
+                        },
+                    ) {
+                        Icon(Icons.Filled.Clear, contentDescription = "Borrar búsqueda")
+                    }
+                }
+            },
             modifier = Modifier
                 .padding(horizontal = 16.dp)
                 .fillMaxWidth(),
@@ -60,23 +83,37 @@ fun SearchScreen(onOpenAsset: (VodAsset) -> Unit) {
         }
 
         if (submitted.isNotEmpty()) {
-            when (val state = rememberAsync("search-$submitted") {
+            when (val state = rememberAsync("search-$submitted-$intento") {
                 XuperRepository.search(submitted, pageSize = 50)
             }) {
                 is UiState.Loading -> LoadingState(Modifier.fillMaxSize().padding(top = 16.dp))
-                is UiState.Error -> EmptyState("Error en la búsqueda:\n${state.message}", Modifier.fillMaxSize())
+                is UiState.Error -> ErrorState(
+                    mensaje = textoErrorAmable(state.message),
+                    onReintentar = { intento++ },
+                    modifier = Modifier.fillMaxSize(),
+                )
                 is UiState.Ready -> {
-                    val items = state.value.searchItemList
-                        .flatMap { it.itemList }
-                        .map { it.toVodAsset() }
-
-                    // Una ficha por serie, uniendo temporadas y títulos alternos por alias (#4).
-                    val resultados = SeriesGrouping.searchResults(items)
+                    // Memoizado: teclear en el buscador recompone la pantalla y no debe
+                    // recalcular el aplanado y la agrupación en cada tecla.
+                    val resultados = remember(state.value) {
+                        val items = state.value.searchItemList
+                            .flatMap { it.itemList }
+                            .map { it.toVodAsset() }
+                        // Una ficha por serie, uniendo temporadas y títulos alternos por alias (#4).
+                        SeriesGrouping.searchResults(items)
+                    }
 
                     if (resultados.isEmpty()) {
-                        EmptyState("Sin resultados para \"$submitted\"", Modifier.fillMaxSize())
+                        EmptyState(
+                            "Sin resultados para \"$submitted\"",
+                            Modifier.fillMaxSize(),
+                            accion = "Buscar de nuevo",
+                            onAccion = { query = ""; submitted = "" },
+                        )
                     } else {
+                        val gridState = rememberLazyGridState()
                         LazyVerticalGrid(
+                            state = gridState,
                             columns = GridCells.Fixed(3),
                             contentPadding = PaddingValues(
                                 start = 16.dp,
@@ -88,7 +125,7 @@ fun SearchScreen(onOpenAsset: (VodAsset) -> Unit) {
                             verticalArrangement = Arrangement.spacedBy(16.dp),
                             modifier = Modifier.fillMaxSize(),
                         ) {
-                            items(resultados, key = { it.asset.contentId }) { resultado ->
+                            items(resultados, key = { it.asset.contentId }, contentType = { "search-result" }) { resultado ->
                                 SearchCard(resultado, onOpenAsset)
                             }
                         }
