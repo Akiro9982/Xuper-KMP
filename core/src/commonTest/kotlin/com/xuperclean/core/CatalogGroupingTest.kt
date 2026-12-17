@@ -25,6 +25,20 @@ class CatalogGroupingTest {
     private fun peli(id: String, nombre: String = "Peli $id") =
         VodAsset(contentId = id, name = nombre, type = "1", programType = "movie")
 
+    private fun pelicula(
+        id: String,
+        nombre: String,
+        alias: String? = null,
+        anio: String? = null,
+    ) = VodAsset(
+        contentId = id,
+        name = nombre,
+        alias = alias,
+        type = "1",
+        programType = "movie",
+        releaseTime = anio?.let { "$it-01-01 00:00:00" },
+    )
+
     @Test
     fun `varias temporadas de la misma serie se convierten en una sola ficha`() {
         val entradas = listOf(
@@ -87,5 +101,46 @@ class CatalogGroupingTest {
         )
         val normalizados = CatalogGrouping.normalizeAssets(entradas)
         assertEquals(3, normalizados.size)
+    }
+
+    @Test
+    fun `peliculas duplicadas con mismo alias y anio se muestran una sola vez`() {
+        val entradas = listOf(
+            pelicula(
+                "pt", "Toy Story: Esquecidos pelo Tempo",
+                alias = "Toy Story That Time Forgot", anio = "2014",
+            ),
+            pelicula(
+                "es", "Toy Story - Olvidados en el Tiempo",
+                alias = "Toy Story That Time Forgot", anio = "2014",
+            ),
+            pelicula("otra", "Otra película", alias = "Another Movie", anio = "2014"),
+        )
+        val normalizados = CatalogGrouping.normalizeAssets(entradas)
+        assertEquals(2, normalizados.size)
+        assertEquals(listOf("pt", "otra"), normalizados.map { it.contentId })
+    }
+
+    @Test
+    fun `remakes con mismo titulo pero distinto anio no se fusionan`() {
+        val entradas = listOf(
+            pelicula("dune-2021", "Duna", alias = "Dune", anio = "2021"),
+            pelicula("dune-1985", "Dune", alias = "Dune", anio = "1985"),
+            pelicula("sicario-2015", "Sicario: Tierra de Nadie", alias = "Sicario", anio = "2015"),
+            pelicula("sicario-1996", "Sicario, la ley de la calle", alias = "Sicario", anio = "1996"),
+        )
+        val normalizados = CatalogGrouping.normalizeAssets(entradas)
+        assertEquals(4, normalizados.size)
+    }
+
+    @Test
+    fun `normalizeHome elimina peliculas repetidas entre filas`() {
+        val peliA = pelicula("a", "Avengers: Endgame", alias = "Avengers: Endgame", anio = "2019")
+        val peliB = pelicula("b", "Vingadores: Ultimato", alias = "Avengers: Endgame", anio = "2019")
+        val fila1 = ColumnRow(id = 1, name = "Fila 1", assetList = listOf(peliA, peli("unica", "Única")))
+        val fila2 = ColumnRow(id = 2, name = "Fila 2", assetList = listOf(peliB))
+        val normalizada = CatalogGrouping.normalizeHome(NextColumnsData(recommendList = listOf(fila1, fila2)))
+        assertEquals(1, normalizada.recommendList.size)
+        assertEquals(listOf("a", "unica"), normalizada.recommendList.single().assetList.map { it.contentId })
     }
 }

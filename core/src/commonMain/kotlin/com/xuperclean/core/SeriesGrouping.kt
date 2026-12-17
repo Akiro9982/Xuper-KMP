@@ -185,12 +185,14 @@ public object SeriesGrouping {
                 temporada.variantes.forEach { grupoPorId[it.contentId] = grupo }
             }
         }
+        val peliculaPorId = CatalogGrouping.clavesPeliculas(unicos.filter { !it.isSeries })
 
         val devueltos = HashSet<String>()
         val salida = ArrayList<SearchResult>(unicos.size)
         unicos.forEach { asset ->
             if (!asset.isSeries) {
-                if (devueltos.add("m:${asset.contentId}")) {
+                val clavePeli = peliculaPorId[asset.contentId] ?: asset.contentId
+                if (devueltos.add("p:$clavePeli")) {
                     salida += SearchResult(asset = asset, title = asset.name)
                 }
             } else {

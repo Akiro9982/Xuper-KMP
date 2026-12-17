@@ -100,6 +100,12 @@ fun main(args: Array<String>) {
                         "Cada serie aparece una sola vez en el home (agrupadas sus temporadas)",
                         "${seriesHome.size} series únicas",
                     )
+                    val pelisHome = todosHome.filter { !it.isSeries }
+                    comprobar(
+                        pelisHome.groupingBy { com.xuperclean.core.CatalogGrouping.movieKey(it) }.eachCount().values.all { it == 1 },
+                        "Cada película aparece una sola vez en el home",
+                        "${pelisHome.size} películas únicas",
+                    )
                     val estrella = seriesHome.firstOrNull {
                         it.name.contains("Star", true) || it.alias?.contains("Star", true) == true
                     }
@@ -112,6 +118,35 @@ fun main(args: Array<String>) {
                             "temporadas=${temporadas.map { it.number }}",
                         )
                     }
+
+                    // 1b) Películas: duplicados con mismo alias/año se unen; remakes no.
+                    suspend fun resultadosPeliculas(q: String) = com.xuperclean.core.SeriesGrouping.searchResults(
+                        XuperRepository.search(q, pageSize = 50).searchItemList
+                            .flatMap { it.itemList }
+                            .map { it.toVodAsset() },
+                    ).filter { !it.asset.isSeries }
+
+                    val toy = resultadosPeliculas("toy story")
+                    val toy4 = toy.count { it.asset.name.equals("Toy Story 4", ignoreCase = true) }
+                    comprobar(toy4 == 1, "Toy Story 4 se muestra una sola vez en la búsqueda", "veces=$toy4")
+                    val clavesToy = toy.groupingBy { com.xuperclean.core.CatalogGrouping.movieKey(it.asset) }.eachCount()
+                    comprobar(
+                        clavesToy.values.all { it == 1 },
+                        "La búsqueda de Toy Story no repite películas",
+                        "${toy.size} películas únicas",
+                    )
+
+                    val avengers = resultadosPeliculas("avengers")
+                    val clavesAv = avengers.groupingBy { com.xuperclean.core.CatalogGrouping.movieKey(it.asset) }.eachCount()
+                    comprobar(
+                        clavesAv.values.all { it == 1 },
+                        "La búsqueda de Avengers agrupa las copias duplicadas",
+                        "${avengers.size} películas",
+                    )
+                    comprobar(
+                        clavesAv["the avengers|2012"] == 1 && clavesAv["the avengers|1998"] == 1,
+                        "Remakes con el mismo título y distinto año no se fusionan",
+                    )
 
                     // 2) Primer contenido con match en TMDB: título/sinopsis/póster
                     var elegido: VodAsset? = null

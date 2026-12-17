@@ -264,6 +264,28 @@ class SeriesGroupingTest {
     }
 
     @Test
+    fun `la busqueda une peliculas duplicadas pero respeta remakes de distinto anio`() {
+        fun peli(id: String, nombre: String, alias: String, anio: String) = VodAsset(
+            contentId = id,
+            name = nombre,
+            alias = alias,
+            type = "1",
+            programType = "movie",
+            releaseTime = "$anio-01-01 00:00:00",
+        )
+        val resultados = SeriesGrouping.searchResults(
+            listOf(
+                peli("ts4-br", "Toy Story 4", "Toy Story 4", "2019"),
+                peli("ts4-es", "Toy Story 4", "Toy Story 4", "2019"),
+                peli("dune-21", "Duna", "Dune", "2021"),
+                peli("dune-85", "Dune", "Dune", "1985"),
+            ),
+        )
+        assertEquals(3, resultados.size)
+        assertEquals(listOf("ts4-br", "dune-21", "dune-85"), resultados.map { it.asset.contentId })
+    }
+
+    @Test
     fun `sin sufijo de temporada se asume una sola temporada`() {
         val grupos = SeriesGrouping.group(listOf(serie("Chi.: Chikyuu no Undou ni Tsuite", "chi")))
         assertEquals(1, grupos.single().seasons.single().number)
