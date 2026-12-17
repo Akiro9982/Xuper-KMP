@@ -228,6 +228,42 @@ class SeriesGroupingTest {
     }
 
     @Test
+    fun `seasonsOf encuentra la temporada actual aunque sea una variante`() {
+        val original = VodAsset(
+            contentId = "original-t1",
+            name = "Star vs. the Forces of Evil Temp.1",
+            type = "0",
+            programType = "teleplay",
+            alias = "Star vs. the Forces of Evil S1",
+        )
+        val temporadas = SeriesGrouping.seasonsOf(
+            listOf(
+                original,
+                serie("Star vs. las fuerzas del mal T1", "doblada-t1", alias = "Star vs. the Forces of Evil S1"),
+                serie("Star vs. las fuerzas del mal T2", "doblada-t2", alias = "Star vs. the Forces of Evil S2"),
+            ),
+            original,
+        )
+        assertEquals(listOf(1, 2), temporadas.map { it.number })
+        assertEquals("doblada-t1", temporadas.first().asset.contentId)
+        assertEquals(listOf("original-t1"), temporadas.first().variantes.map { it.contentId })
+        assertTrue(SeriesGrouping.sameSeries(original, temporadas.first().asset))
+    }
+
+    @Test
+    fun `seasonOf usa el alias cuando el nombre no lleva sufijo`() {
+        val asset = VodAsset(
+            contentId = "x",
+            name = "Star vs. the Forces of Evil",
+            alias = "Star vs. the Forces of Evil S2",
+            type = "0",
+            programType = "teleplay",
+        )
+        assertEquals(2, SeriesGrouping.seasonOf(asset))
+        assertEquals(1, SeriesGrouping.seasonOf(serie("Otra serie")))
+    }
+
+    @Test
     fun `sin sufijo de temporada se asume una sola temporada`() {
         val grupos = SeriesGrouping.group(listOf(serie("Chi.: Chikyuu no Undou ni Tsuite", "chi")))
         assertEquals(1, grupos.single().seasons.single().number)

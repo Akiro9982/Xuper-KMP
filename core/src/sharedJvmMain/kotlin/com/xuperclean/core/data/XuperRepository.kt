@@ -11,6 +11,7 @@ import com.xuperclean.core.SeasonEntry
 import com.xuperclean.core.SeasonEpisode
 import com.xuperclean.core.EpisodioSerie
 import com.xuperclean.core.SeasonMerge
+import com.xuperclean.core.CatalogGrouping
 import com.xuperclean.core.SeriesGrouping
 import com.xuperclean.core.StreamBuilder
 import com.xuperclean.core.SubtitleTrack
@@ -48,6 +49,13 @@ public interface PortalStore {
     public fun savePortalProfile(json: String)
     public fun identity(): String?
     public fun saveIdentity(json: String)
+
+    /**
+     * Caché del enriquecimiento TMDB (JSON persistido). Opcional: sin implementación,
+     * el enriquecimiento funciona pero se rehace en cada arranque.
+     */
+    public fun tmdbCache(): String? = null
+    public fun saveTmdbCache(json: String) {}
 }
 
 /**
@@ -66,6 +74,14 @@ public class XuperRepository(
     /** Cliente para sondeos de fuentes (Range) derivados del compartido de la app. */
     private val probeClient: OkHttpClient,
     private val store: PortalStore,
+    /**
+     * Credenciales TMDB embebidas en el build (las apps las pasan desde su
+     * `BuildConfig`, alimentado por `tmdb.properties` en la máquina que compila).
+     * Vacías: se intenta el perfil remoto y, en desktop, las propiedades del sistema.
+     */
+    private val tmdbApiKeyBuild: String = "",
+    private val tmdbAccessTokenBuild: String = "",
+    private val tmdbLanguageBuild: String = "",
 ) {
 
     private val config: XuperConfig by lazy {
@@ -108,6 +124,64 @@ public class XuperRepository(
         preparar = { asegurarIdentidad() },
     )
     }
+
+    // ------------------------------------------------------ enriquecimiento TMDB
+
+    init {
+        // La UI compartida (PosterImage) enriquece las tarjetas de catálogo, búsqueda
+        // y «quizás te guste» con título/póster de TMDB a través de este puente.
+        com.xuperclean.core.ui.EnriquecimientoTMDB.peek = { asset -> enrichCachedPeek(asset) }
+        com.xuperclean.core.ui.EnriquecimientoTMDB.fetch = { asset -> enrichTitulo(asset) }
+    }
+
+    /**
+     * Cliente de enriquecimiento (títulos/sinopsis en español, pósters y episodios).
+     * Se (re)construye si cambian las credenciales: el perfil remoto puede fijarlas
+     * después del primer arranque, y también se aceptan del archivo local
+     * `~/.xuper/tmdb.json` cuando la config no trae ninguna.
+     */
+    @Volatile private var tmdbClienteClave: String? = null
+    @Volatile private var tmdbEnricherRef: com.xuperclean.core.tmdb.TmdbEnricher? = null
+
+    private fun tmdbEnricher(): com.xuperclean.core.tmdb.TmdbEnricher? {
+        val clave = "${config.tmdbApiKey}|${config.tmdbAccessToken}|${config.tmdbLanguage}|$tmdbApiKeyBuild|$tmdbAccessTokenBuild|$tmdbLanguageBuild"
+        val vigente = tmdbEnricherRef
+        if (vigente != null && tmdbClienteClave == clave) return vigente
+        // Prioridad: las embebidas en el build (tmdbApiKeyBuild/AccessTokenBuild,
+        // alimentadas por tmdb.properties en la máquina que compila); si faltan, las
+        // del perfil remoto (config). El build manda para que las APK/MSI funcionen
+        // sin configuración alguna.
+        val creds = com.xuperclean.core.tmdb.TmdbEnricher.credenciales(
+            buildApiKey = tmdbApiKeyBuild,
+            buildAccessToken = tmdbAccessTokenBuild,
+            apiKey = config.tmdbApiKey,
+            accessToken = config.tmdbAccessToken,
+            language = tmdbLanguageBuild.ifBlank { config.tmdbLanguage },
+        )
+        if (!creds.habilitado) return null
+        val enricher = com.xuperclean.core.tmdb.TmdbEnricher(
+            client = com.xuperclean.core.tmdb.TmdbClient(httpEngine, creds),
+            cacheStore = object : com.xuperclean.core.tmdb.TmdbCacheStore {
+                override fun leer(): String? = store.tmdbCache()
+                override fun guardar(json: String) = store.saveTmdbCache(json)
+            },
+        )
+        tmdbClienteClave = clave
+        tmdbEnricherRef = enricher
+        return enricher
+    }
+
+    /** Ficha TMDB de un contenido (título/sinopsis en español, temporada con episodios). */
+    public suspend fun enrich(asset: VodAsset): com.xuperclean.core.tmdb.TmdbInfo? =
+        runCatching { tmdbEnricher()?.enrich(asset) }.getOrNull()
+
+    /** Título/póster ligero para tarjetas de catálogo y búsqueda (sin datos de temporada). */
+    public suspend fun enrichTitulo(asset: VodAsset): com.xuperclean.core.tmdb.TmdbInfo? =
+        runCatching { tmdbEnricher()?.enrichTitulo(asset) }.getOrNull()
+
+    /** Copia fresca de la caché de enriquecimiento, sin petición (para pintar al instante). */
+    public fun enrichCachedPeek(asset: VodAsset): com.xuperclean.core.tmdb.TmdbInfo? =
+        runCatching { tmdbEnricher()?.peek(asset) }.getOrNull()
 
     // Regex del sobre de respuesta: compilar una vez, no en cada POST (decenas por sesión).
     private val returnCodeRegex = Regex("\"returnCode\"\\s*:\\s*\"([^\"]*)\"")
@@ -237,8 +311,8 @@ public class XuperRepository(
     /** Filas del home VOD (cacheadas en memoria, con recuperación de kick). */
     suspend fun homeRows(): NextColumnsData = stateMutex.withLock {
         homeCache ?: sessionManager.withKickRetry { s ->
-            client.nextColumns(s.account).also { homeCache = it }
-        }
+            client.nextColumns(s.account).let { CatalogGrouping.normalizeHome(it) }
+        }.also { homeCache = it }
     }
 
     /** Filtra el pool del home por tipo de programa (movie / teleplay). */

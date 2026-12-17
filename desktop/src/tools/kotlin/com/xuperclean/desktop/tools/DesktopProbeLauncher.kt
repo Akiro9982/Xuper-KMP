@@ -42,11 +42,13 @@ fun main(args: Array<String>) {
     val legacy = args.contains("--legacy")
     val player = args.contains("--player")
     val update = args.contains("--update")
-    val propios = setOf("--legacy", "--player", "--update")
+    val tmdb = args.contains("--tmdb")
+    val propios = setOf("--legacy", "--player", "--update", "--tmdb")
     val extra = args.filter { it !in propios }
     val sonda = when {
         player -> "com.xuperclean.desktop.tools.PlayerProbeKt"
         update -> "com.xuperclean.desktop.tools.UpdateProbeKt"
+        tmdb -> "com.xuperclean.desktop.tools.TmdbProbeKt"
         else -> "com.xuperclean.desktop.tools.FullscreenProbeKt"
     }
     val user32 = Native.load("user32", User32Desktop::class.java)

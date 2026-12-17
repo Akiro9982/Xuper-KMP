@@ -40,6 +40,7 @@ import com.xuperclean.desktop.ui.common.ErrorState
 import com.xuperclean.desktop.ui.common.LoadingState
 import com.xuperclean.desktop.ui.common.PosterImage
 import com.xuperclean.core.ui.UiState
+import com.xuperclean.core.ui.rememberAssetEnriquecido
 import com.xuperclean.desktop.ui.common.rememberAsync
 
 @Composable
@@ -76,6 +77,7 @@ fun DestacadosScreen(
                 verticalArrangement = Arrangement.spacedBy(18.dp),
             ) {
                 if (hero != null) item("hero", contentType = "hero") {
+                    val heroVisible = rememberAssetEnriquecido(hero)
                     // Toda la tarjeta es pulsable (el botón conserva su clic propio).
                     Box(
                         Modifier
@@ -84,15 +86,15 @@ fun DestacadosScreen(
                             .height(300.dp)
                             .clickable { onOpenAsset(hero) },
                     ) {
-                        PosterImage(asset = hero, modifier = Modifier.fillMaxSize(), light = false)
+                        PosterImage(asset = heroVisible, modifier = Modifier.fillMaxSize(), light = false)
                         Box(Modifier.matchParentSize().background(HeroScrim))
                         Column(
                             Modifier
                                 .align(Alignment.BottomStart)
                                 .padding(24.dp),
                         ) {
-                            Text(hero.name, style = MaterialTheme.typography.displaySmall, color = Color.White, maxLines = 2)
-                            val tags = hero.tags
+                            Text(heroVisible.name, style = MaterialTheme.typography.displaySmall, color = Color.White, maxLines = 2)
+                            val tags = heroVisible.tags
                             if (!tags.isNullOrEmpty()) {
                                 Spacer(Modifier.height(6.dp))
                                 Text(tags.replace(",", " · "), style = MaterialTheme.typography.labelLarge, color = Color.White.copy(alpha = 0.75f))

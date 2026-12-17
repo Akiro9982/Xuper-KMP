@@ -14,6 +14,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -28,6 +29,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import com.xuperclean.core.model.Poster
@@ -61,6 +63,11 @@ private val PosterScrim = Brush.verticalGradient(
  * traerán el host nuevo y cargarán a la primera.
  */
 private const val HOST_IMAGEN_RESPALDO = "cftpbe.39114gi1.com"
+private const val HOST_TMDB = "image.tmdb.org"
+
+private fun esTmdb(url: String): Boolean = runCatching {
+    java.net.URI(url).host.equals(HOST_TMDB, ignoreCase = true)
+}.getOrDefault(false)
 
 /**
  * Reputación por host de imagen dentro de la sesión: el portal rota hosts CDN y
@@ -104,24 +111,29 @@ private fun conHostRespaldo(url: String): String? = runCatching {
 }.getOrNull()
 
 /**
- * Cadena de URLs a probar en orden: primero los tipos preferidos, luego el resto
- * de la lista, intercalando tras cada una su misma ruta en el host de respaldo.
- * Intercalar (y no solo respaldar la primera) hace falta porque no todas las
- * rutas están replicadas en el host de respaldo: p. ej. el «icon» de un evento
+ * Cadena de URLs a probar en orden:
+ *  - primero los pósters de TMDB (host `image.tmdb.org`), siempre por delante y sin
+ *    reescritura de host;
+ *  - después los del portal como respaldo: primero los tipos preferidos, luego el
+ *    resto, ordenados por reputación de host y con su misma ruta en el host de
+ *    respaldo tras cada URL.
+ * Intercalar el respaldo (y no solo respaldar la primera) hace falta porque no todas
+ * las rutas están replicadas en el host de respaldo: p. ej. el «icon» de un evento
  * devuelve 403 allí mientras su «poster» responde 200.
  */
-private fun VodAsset.candidatasPoster(preferTypes: List<String>): List<String> {
+internal fun VodAsset.candidatasPoster(preferTypes: List<String>): List<String> {
     val ordenadas = buildList {
         preferTypes.forEach { tipo ->
             posterList.filter { it.fileType == tipo }.forEach { add(it.fileUrl) }
         }
         posterList.forEach { add(it.fileUrl) }
     }.filterNotNull().distinct()
-    // Hosts con éxitos recientes primero, desconocidos en medio y muertos al final
-    // (orden estable: dentro del mismo peso se conserva la preferencia de tipo).
-    val conPeso = ordenadas.sortedBy { ReputacionHosts.peso(it) }
+    val tmdb = ordenadas.filter(::esTmdb)
+    // Solo los hosts del portal se ordenan por reputación (los de TMDB van siempre primero).
+    val portal = ordenadas.filterNot(::esTmdb).sortedBy { ReputacionHosts.peso(it) }
     return buildList {
-        conPeso.forEach { url ->
+        tmdb.forEach { add(it) }
+        portal.forEach { url ->
             add(url)
             conHostRespaldo(url)?.let { add(it) }
         }
@@ -136,9 +148,15 @@ public fun PosterImage(
     light: Boolean = true,
     subtitle: String? = null,
 ) {
+    // Título y póster enriquecidos con TMDB cuando hay match: toda tarjeta de
+    // catálogo, búsqueda y relacionados queda en español y con la misma portada.
+    // Mientras TMDB resuelve no se pide el póster del portal: solo se usa como
+    // respaldo cuando no hay match (o si el póster de TMDB falla al cargar).
+    val estado = rememberAssetEnriquecidoEstado(asset)
+    val asset = estado.asset
     val preferTypes = if (light) listOf("icon", "poster", "stage")
                       else listOf("poster", "stage", "icon")
-    val candidatas = asset.candidatasPoster(preferTypes)
+    val candidatas = if (estado.cargando) emptyList() else asset.candidatasPoster(preferTypes)
     // Si una URL falla (host muerto del portal, corte transitorio…) se prueba la
     // siguiente de la cadena en vez de rendirse: antes el fallo se recordaba por
     // contentId y el póster no volvía a aparecer en toda la sesión de esa tarjeta.
@@ -195,6 +213,9 @@ public fun PosterImage(
                     )
                 }
             }
+        } else if (estado.cargando) {
+            // Esperando la ficha de TMDB: no se dispara la descarga lenta del portal.
+            PosterBrillo(Modifier.matchParentSize())
         } else {
             // Fallback tipográfico: superficie contenedora + iniciales
             Box(
@@ -212,6 +233,84 @@ public fun PosterImage(
                     .padding(8.dp),
             )
         }
+    }
+}
+
+public data class AssetEnriquecido(
+    val asset: VodAsset,
+    /** true mientras se consulta TMDB y aún no se sabe si hay póster/título propio. */
+    val cargando: Boolean = false,
+)
+
+/**
+ * Versión del asset con el título canónico de TMDB (en español) y su póster delante.
+ * Best-effort: parte de la caché (sin petición) y solo lanza una consulta ligera
+ * ([EnriquecimientoTMDB.fetch]) si aún no hay ficha; el encolado interno de TMDB
+ * evita marear la API con las ~90 tarjetas del home a la vez.
+ */
+@Composable
+public fun rememberAssetEnriquecidoEstado(asset: VodAsset): AssetEnriquecido {
+    val prov = EnriquecimientoTMDB
+    val peek = prov.peek
+    val fetch = prov.fetch
+    var info by remember(asset.contentId) {
+        mutableStateOf(runCatching { peek?.invoke(asset) }.getOrNull())
+    }
+    var resuelto by remember(asset.contentId) {
+        mutableStateOf(info != null || peek == null || fetch == null)
+    }
+    LaunchedEffect(asset.contentId) {
+        if (info == null && !resuelto) {
+            info = runCatching { fetch?.invoke(asset) }.getOrNull()
+            resuelto = true
+        }
+    }
+    val base = info
+    val enriquecido = remember(asset, base) {
+        if (base == null) return@remember asset
+        val titulo = base.tituloVisible(asset.name).trim().ifEmpty { asset.name }
+        val poster = base.posterUrl?.trim()?.takeIf { it.isNotEmpty() }
+        val yaPrimero = poster != null && asset.posterList.firstOrNull()?.fileUrl == poster
+        if (titulo == asset.name && (poster == null || yaPrimero)) return@remember asset
+        asset.copy(
+            name = titulo,
+            posterList = if (poster == null) asset.posterList
+            else listOf(Poster(fileUrl = poster, fileType = "poster")) +
+                asset.posterList.filterNot { it.fileUrl == poster },
+        )
+    }
+    return AssetEnriquecido(enriquecido, cargando = !resuelto && base == null)
+}
+
+/** Atajo de [rememberAssetEnriquecidoEstado] cuando solo interesa el asset. */
+@Composable
+public fun rememberAssetEnriquecido(asset: VodAsset): VodAsset =
+    rememberAssetEnriquecidoEstado(asset).asset
+
+/**
+ * Imagen genérica por URL con fondo de carga (capturas de episodio de TMDB).
+ * Mismo lenguaje visual que los pósters: esquinas redondeadas y superficie
+ * contenedora mientras la imagen no llega.
+ */
+@Composable
+public fun ImagenRemote(
+    url: String,
+    modifier: Modifier = Modifier,
+    contentDescription: String? = null,
+    cornerRadius: Dp = 8.dp,
+) {
+    Box(modifier.clip(RoundedCornerShape(cornerRadius))) {
+        Box(
+            Modifier
+                .matchParentSize()
+                .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+        )
+        AsyncImage(
+            model = url,
+            contentDescription = contentDescription,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.matchParentSize(),
+        )
     }
 }
 

@@ -12,11 +12,21 @@ object WatchStore {
     private const val KEY = "continue_watching"
 
     private var prefs: SharedPreferences? = null
+    private var tmdbCacheFile: java.io.File? = null
 
     fun init(context: Context) {
         if (prefs == null) {
             prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            tmdbCacheFile = java.io.File(context.applicationContext.filesDir, "tmdb-cache.json")
         }
+    }
+
+    /** Caché del enriquecimiento TMDB (fuera de SharedPreferences: puede crecer). */
+    fun tmdbCache(): String? =
+        runCatching { tmdbCacheFile?.takeIf { it.exists() }?.readText() }.getOrNull()
+
+    fun saveTmdbCache(json: String) {
+        runCatching { tmdbCacheFile?.writeText(json) }
     }
 
     private fun leer(): List<WatchProgress> =

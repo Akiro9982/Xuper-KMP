@@ -12,6 +12,45 @@ val versionProps = Properties().apply {
     if (archivo.exists()) archivo.inputStream().use { load(it) }
 }
 
+// Credenciales TMDB embebidas en el build (títulos/sinopsis en español).
+// El archivo `tmdb.properties` de la raíz está en .gitignore (solo la máquina que
+// compila lo tiene); el workflow de release las pasa con -PtmdbApiKey/-PtmdbAccessToken
+// desde los secretos del repositorio. Sin ninguna: el enriquecimiento queda apagado
+// y la app usa los datos del portal.
+val tmdbProps = Properties().apply {
+    val archivo = rootProject.file("tmdb.properties")
+    if (archivo.exists()) archivo.inputStream().use { load(it) }
+}
+val tmdbApiKey = (providers.gradleProperty("tmdbApiKey").orNull ?: "")
+    .ifBlank { tmdbProps.getProperty("tmdbApiKey") ?: "" }
+val tmdbAccessToken = (providers.gradleProperty("tmdbAccessToken").orNull ?: "")
+    .ifBlank { tmdbProps.getProperty("tmdbAccessToken") ?: "" }
+val tmdbLanguage = (providers.gradleProperty("tmdbLanguage").orNull ?: "")
+    .ifBlank { tmdbProps.getProperty("tmdbLanguage") ?: "es-MX" }
+
+/** Directorio de recursos generados (credenciales TMDB embebidas). */
+val tmdbRecursosDir = layout.buildDirectory.dir("generated/resources")
+
+/** Genera `tmdb_credentials.properties` dentro de los resources del empaquetado. */
+val generarTmdbRecursos = tasks.register<DefaultTask>("generarTmdbRecursos") {
+    // Entradas reales: si cambian las credenciales (-P o tmdb.properties), se regenera.
+    inputs.property("tmdbApiKey", tmdbApiKey)
+    inputs.property("tmdbAccessToken", tmdbAccessToken)
+    inputs.property("tmdbLanguage", tmdbLanguage)
+    outputs.file(tmdbRecursosDir.map { it.file("tmdb_credentials.properties") })
+    doLast {
+        val dir = tmdbRecursosDir.get().asFile
+        dir.mkdirs()
+        dir.resolve("tmdb_credentials.properties").writeText(
+            "tmdb.apiKey=$tmdbApiKey\ntmdb.accessToken=$tmdbAccessToken\ntmdb.language=$tmdbLanguage\n",
+        )
+    }
+}
+
+// El recurso viaja con el app-image/MSI (va en el runtimeClasspath de main).
+sourceSets["main"].resources.srcDir(tmdbRecursosDir)
+tasks.named("processResources") { dependsOn(generarTmdbRecursos) }
+
 /** Versión de la app; el workflow puede inyectarla con -PappVersionName. */
 val appVersionName = (project.findProperty("appVersionName") as String?)
     ?: versionProps.getProperty("app.versionName")
@@ -156,6 +195,21 @@ tasks.register<JavaExec>("updateProbe") {
     systemProperty("xuper.probe.classpath", sourceSets["tools"].runtimeClasspath.asPath)
     args("--update")
     providers.gradleProperty("realMsi").orNull?.let { args("--real=$it") }
+}
+
+/**
+ * Sonda de enriquecimiento TMDB y portadas en el escritorio oculto: valida con
+ * red real las credenciales embebidas, títulos/sinopsis/episodios, que el póster
+ * de TMDB va primero y que `PosterImage` se compone sin mostrar ventanas.
+ */
+tasks.register<JavaExec>("tmdbProbe") {
+    group = "verification"
+    description = "Valida TMDB y portadas en la app de escritorio dentro de un escritorio oculto"
+    mainClass.set("com.xuperclean.desktop.tools.DesktopProbeLauncherKt")
+    classpath = sourceSets["tools"].runtimeClasspath
+    jvmArgs("--enable-native-access=ALL-UNNAMED")
+    systemProperty("xuper.probe.classpath", sourceSets["tools"].runtimeClasspath.asPath)
+    args("--tmdb")
 }
 
 tasks.register<JavaExec>("liveInfo") {

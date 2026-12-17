@@ -44,6 +44,7 @@ import com.xuperclean.mobile.ui.common.ErrorState
 import com.xuperclean.mobile.ui.common.LoadingState
 import com.xuperclean.mobile.ui.common.PosterImage
 import com.xuperclean.core.ui.UiState
+import com.xuperclean.core.ui.rememberAssetEnriquecido
 import com.xuperclean.mobile.ui.common.rememberAsync
 
 private val HeroScrim = Brush.verticalGradient(
@@ -145,6 +146,7 @@ private fun HomeContent(
 
 @Composable
 private fun HeroCard(asset: VodAsset, onOpenAsset: (VodAsset) -> Unit) {
+    val visible = rememberAssetEnriquecido(asset)
     // Toda la tarjeta es tappable (el botón conserva su toque propio, misma acción).
     Box(
         Modifier
@@ -152,7 +154,7 @@ private fun HeroCard(asset: VodAsset, onOpenAsset: (VodAsset) -> Unit) {
             .height(230.dp)
             .clickable { onOpenAsset(asset) },
     ) {
-        PosterImage(asset = asset, modifier = Modifier.fillMaxSize(), light = false)
+        PosterImage(asset = visible, modifier = Modifier.fillMaxSize(), light = false)
         Box(Modifier.matchParentSize().background(HeroScrim))
         Column(
             Modifier
@@ -160,12 +162,12 @@ private fun HeroCard(asset: VodAsset, onOpenAsset: (VodAsset) -> Unit) {
                 .padding(16.dp),
         ) {
             Text(
-                text = asset.name,
+                text = visible.name,
                 style = MaterialTheme.typography.headlineSmall,
                 color = Color.White,
                 maxLines = 2,
             )
-            val tags = asset.tags
+            val tags = visible.tags
             if (!tags.isNullOrEmpty()) {
                 Spacer(Modifier.height(4.dp))
                 Text(

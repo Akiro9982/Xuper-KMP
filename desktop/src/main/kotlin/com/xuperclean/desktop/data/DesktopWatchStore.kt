@@ -38,6 +38,26 @@ object DesktopWatchStore {
 
     fun findEpisode(episodeId: String): WatchProgress? = WatchHistory.findEpisode(all(), episodeId)
 
+    // ------------------------------------------- caché del enriquecimiento TMDB
+
+    /**
+     * Caché TMDB en `~/.xuper/tmdb-cache.json` (mismo directorio que poster_cache):
+     * fuera del registro de Windows porque puede crecer a cientos de KB.
+     */
+    private val tmdbCacheFile: java.io.File by lazy {
+        java.io.File(java.io.File(System.getProperty("user.home"), ".xuper"), "tmdb-cache.json")
+    }
+
+    fun tmdbCache(): String? =
+        runCatching { tmdbCacheFile.takeIf { it.exists() }?.readText() }.getOrNull()
+
+    fun saveTmdbCache(json: String) {
+        runCatching {
+            tmdbCacheFile.parentFile?.mkdirs()
+            tmdbCacheFile.writeText(json)
+        }
+    }
+
     /** Progreso de todos los episodios en una sola lectura (para la ficha de detalle). */
     fun porEpisodio(): Map<String, WatchProgress> = WatchHistory.episodeProgress(all())
 

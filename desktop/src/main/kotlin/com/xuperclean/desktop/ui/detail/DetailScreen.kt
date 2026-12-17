@@ -49,8 +49,11 @@ import com.xuperclean.core.SeasonEpisode
 import com.xuperclean.core.SeriesGrouping
 import com.xuperclean.core.WatchHistory
 import com.xuperclean.core.WatchProgress
+import com.xuperclean.core.model.Poster
 import com.xuperclean.core.model.VodAsset
 import com.xuperclean.core.model.tituloLimpio
+import com.xuperclean.core.tmdb.TmdbEpisode
+import com.xuperclean.core.tmdb.TmdbInfo
 import com.xuperclean.core.ui.textoErrorAmable
 import com.xuperclean.desktop.data.DesktopWatchStore
 import com.xuperclean.desktop.data.XuperRepository
@@ -59,6 +62,7 @@ import androidx.compose.ui.draw.clip
 import com.xuperclean.desktop.ui.common.ErrorState
 import com.xuperclean.desktop.ui.common.LoadingState
 import com.xuperclean.desktop.ui.common.PosterImage
+import com.xuperclean.core.ui.ImagenRemote
 import com.xuperclean.core.ui.UiState
 import com.xuperclean.desktop.ui.common.rememberAsync
 import com.xuperclean.desktop.ui.player.PlayerPayload
@@ -166,11 +170,23 @@ fun DetailScreen(
             // recuento solo puede crecer, así que no hay saltos ni episodios que se pierdan.
             val episodios = (fusion as? UiState.Ready)?.value
                 ?: full.simpleProgramList.map { SeasonEpisode(it, actual) }
+            // TMDB: título/sinopsis en español, póster y episodios con captura.
+            // Best-effort: mientras carga (o sin credencial) se ve la ficha del portal.
+            val tmdbState = rememberAsync(
+                "tmdb-${actual.contentId}",
+                inicial = { XuperRepository.enrichCachedPeek(actual) },
+            ) {
+                XuperRepository.enrich(actual)
+            }
+            val tmdb = (tmdbState as? UiState.Ready)?.value
+            val tmdbCargando = tmdbState is UiState.Loading
             DetailContent(
                 asset = data,
                 episodios = episodios,
                 isSeries = isSeries,
                 temporadas = temporadas,
+                tmdb = tmdb,
+                tmdbCargando = tmdbCargando,
                 onSelectSeason = { temporadaSelId = it.contentId },
                 onBack = onBack,
                 onPlay = onPlay,
@@ -186,6 +202,8 @@ private fun DetailContent(
     episodios: List<SeasonEpisode>,
     isSeries: Boolean,
     temporadas: List<SeasonEntry>,
+    tmdb: TmdbInfo? = null,
+    tmdbCargando: Boolean = false,
     onSelectSeason: (VodAsset) -> Unit,
     onBack: () -> Unit,
     onPlay: (PlayerPayload) -> Unit,
@@ -213,16 +231,29 @@ private fun DetailContent(
     // no llevar la temporada en el nombre.
     val entradaActual = temporadaPorCopia[asset.contentId]
     val nombreVisible = SeriesGrouping.searchTitle(entradaActual?.asset?.name ?: asset.name)
+    // TMDB manda cuando coincide: título canónico en español y sin sufijos crudos.
+    val tituloVisible = tmdb?.tituloVisible(nombreVisible) ?: nombreVisible
+    // Póster de TMDB delante del del portal (mismo mecanismo de candidata fallback).
+    val dataHero = remember(asset, tmdb, tmdbCargando) {
+        val url = tmdb?.posterUrl?.trim()?.takeIf { it.isNotEmpty() }
+        when {
+            url != null -> asset.copy(
+                posterList = listOf(Poster(fileUrl = url, fileType = "poster")) +
+                    asset.posterList.filterNot { it.fileUrl == url },
+            )
+            tmdbCargando -> asset.copy(posterList = emptyList())
+            else -> asset
+        }
+    }
     val temporadaActual = entradaActual?.number
-        ?: SeriesGrouping.seasonOrNull(asset.name)
+        ?: SeriesGrouping.seasonOf(asset)
     val reproducir: (PlayerPayload) -> Unit = { destino ->
         onPlay(
             when (destino) {
                 is PlayerPayload.Episode -> {
                     val entrada = temporadaPorCopia[destino.asset.contentId]
                     destino.copy(
-                        tituloSerie = entrada?.let { SeriesGrouping.searchTitle(it.asset.name) }
-                            ?: nombreVisible,
+                        tituloSerie = tituloVisible,
                         temporada = entrada?.number,
                         serieKey = serieKey,
                     )
@@ -234,6 +265,10 @@ private fun DetailContent(
     // Progreso por episodio en una sola lectura del historial: avance, «visto» y «siguiente».
     val progresoEps = remember(episodios) {
         if (isSeries) DesktopWatchStore.porEpisodio() else emptyMap()
+    }
+    // Capturas, títulos y sinopsis de episodios por número (TMDB).
+    val episodiosTmdb = remember(tmdb) {
+        tmdb?.temporada?.episodios?.associateBy { it.numero }.orEmpty()
     }
     val siguienteId = remember(episodios, progresoEps) {
         WatchHistory.siguienteSinVer(episodios.map { it.episode.contentId }, progresoEps)
@@ -252,7 +287,7 @@ private fun DetailContent(
                     .fillMaxWidth()
                     .height(320.dp),
             ) {
-                PosterImage(asset = asset, modifier = Modifier.fillMaxSize(), light = false)
+                PosterImage(asset = dataHero, modifier = Modifier.fillMaxSize(), light = false)
                 Box(Modifier.matchParentSize().background(DetailScrim))
                 FilledIconButton(
                     onClick = onBack,
@@ -271,13 +306,13 @@ private fun DetailContent(
                         .padding(32.dp),
                 ) {
                     Text(
-                        nombreVisible,
+                        tituloVisible,
                         style = MaterialTheme.typography.displaySmall,
                         color = Color.White,
                         maxLines = 2,
                     )
                     Spacer(Modifier.height(8.dp))
-                    MetaLine(asset)
+                    MetaLine(asset, tmdb)
                     Spacer(Modifier.height(16.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         val primero = episodios.firstOrNull()
@@ -288,7 +323,7 @@ private fun DetailContent(
                                         reproducir(PlayerPayload.Episode(it.season, it.episode))
                                     }
                                 } else {
-                                    onPlay(PlayerPayload.Vod(asset))
+                                    onPlay(PlayerPayload.Vod(dataHero.copy(name = tituloVisible)))
                                 }
                             },
                             enabled = !isSeries || primero != null,
@@ -307,8 +342,10 @@ private fun DetailContent(
             }
         }
 
-        // Sinopsis junto al hero, antes de temporadas y episodios.
-        val sinopsis = asset.description
+        // Sinopsis junto al hero: TMDB (siempre español) antes que la del portal,
+        // descartando el literal «N/A» que el portal usa como sin datos.
+        val sinopsis = tmdb?.sinopsisUtil
+            ?: asset.description?.trim()?.takeIf { it.isNotEmpty() && !it.equals("N/A", true) }
         if (!sinopsis.isNullOrEmpty()) {
             item("sinopsis", contentType = "synopsis") {
                 Column(Modifier.padding(horizontal = 32.dp)) {
@@ -374,6 +411,9 @@ private fun DetailContent(
                         reproducir,
                         progreso = progresoEps[ep.episode.contentId],
                         esSiguiente = ep.episode.contentId == siguienteId,
+                        enriquecido = episodiosTmdb[
+                            ep.episode.seriesNumber?.takeIf { it > 0 } ?: indice
+                        ],
                     )
                 }
             }
@@ -384,12 +424,13 @@ private fun DetailContent(
 }
 
 @Composable
-private fun MetaLine(asset: VodAsset) {
+private fun MetaLine(asset: VodAsset, tmdb: TmdbInfo? = null) {
     // Formatear una sola vez por asset (la línea se recompone con el scroll).
-    val partes = remember(asset) {
+    // TMDB manda en nota y año cuando hay match; el resto sale del portal.
+    val partes = remember(asset, tmdb) {
         buildList {
-            asset.score?.let { add("%.1f".format(it)) }
-            asset.releaseTime?.take(4)?.let { add(it) }
+            (tmdb?.evaluacion ?: asset.score)?.let { add("%.1f".format(it)) }
+            (tmdb?.anio?.toString() ?: asset.releaseTime?.take(4))?.let { add(it) }
             asset.duration?.takeIf { it.isNotBlank() }?.let { add(it) }
             asset.originalCountry?.let { add(it) }
         }
@@ -434,9 +475,10 @@ private fun EpisodeGrid(
 }
 
 /**
- * Tarjeta de episodio: número fiable (`seriesNumber`); título solo si el portal trae
- * uno limpio (`tituloLimpio`). Barrita de avance si hay progreso; «Visto» si está
- * terminado y chip «Siguiente» en el primer episodio sin ver.
+ * Tarjeta de episodio: número fiable (`seriesNumber`); título y sinopsis de TMDB
+ * cuando hay match (con su captura 16:9), si no el título limpio del portal o el
+ * número. Barrita de avance si hay progreso; «Visto» si está terminado y chip
+ * «Siguiente» en el primer episodio sin ver.
  */
 @Composable
 private fun EpisodeCard(
@@ -445,36 +487,61 @@ private fun EpisodeCard(
     onPlay: (PlayerPayload) -> Unit,
     progreso: WatchProgress? = null,
     esSiguiente: Boolean = false,
+    enriquecido: TmdbEpisode? = null,
 ) {
     val numero = ep.episode.seriesNumber?.takeIf { it > 0 } ?: indice
-    val titulo = ep.episode.tituloLimpio
+    val titulo = enriquecido?.titulo?.trim()?.takeIf { it.isNotEmpty() }
+        ?: ep.episode.tituloLimpio
+    val sinopsis = enriquecido?.sinopsisUtil
+    val imagen = enriquecido?.imagenUrl?.takeIf { it.isNotBlank() }
     val visto = WatchHistory.isWatched(progreso)
     val fraccion = progreso?.fraction?.toFloat()?.coerceIn(0f, 1f) ?: 0f
     Card(
         onClick = { onPlay(PlayerPayload.Episode(ep.season, ep.episode)) },
         modifier = Modifier
             .fillMaxWidth()
-            .height(88.dp),
+            .height(if (imagen != null || sinopsis != null) 116.dp else 88.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
     ) {
         Box(Modifier.fillMaxSize()) {
-            Column(
-                Modifier
-                    .fillMaxSize()
-                    .padding(horizontal = 18.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.Center,
-            ) {
-                Text(
-                    if (titulo != null) "Episodio $numero" else "Episodio",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Text(
-                    titulo ?: numero.toString(),
-                    style = if (titulo != null) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge,
-                    color = MaterialTheme.colorScheme.primary,
-                    maxLines = 1,
-                )
+            Row(Modifier.fillMaxSize()) {
+                if (imagen != null) {
+                    ImagenRemote(
+                        url = imagen,
+                        modifier = Modifier.width(138.dp).fillMaxHeight(),
+                        contentDescription = "Captura del episodio $numero",
+                        cornerRadius = 0.dp,
+                    )
+                }
+                Column(
+                    Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = if (imagen != null) 12.dp else 18.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.Center,
+                ) {
+                    Text(
+                        "Episodio $numero",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                    )
+                    Text(
+                        titulo ?: numero.toString(),
+                        style = if (titulo != null) MaterialTheme.typography.titleSmall
+                        else MaterialTheme.typography.titleLarge,
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1,
+                    )
+                    if (sinopsis != null) {
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            sinopsis,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 2,
+                        )
+                    }
+                }
             }
             when {
                 esSiguiente -> Box(
@@ -527,9 +594,14 @@ private fun RelatedSection(asset: VodAsset, onOpenAsset: (VodAsset) -> Unit) {
     }) {
         is UiState.Ready -> {
             val items = remember(state.value, asset.contentId) {
-                state.value.searchItemList.flatMap { it.itemList }
-                    .map { it.toVodAsset() }
-                    .filter { it.contentId != asset.contentId }
+                SeriesGrouping.searchResults(
+                    state.value.searchItemList.flatMap { it.itemList }
+                        .map { it.toVodAsset() },
+                ).map { it.cardAsset }
+                    .filter { rel ->
+                        rel.contentId != asset.contentId &&
+                            !(asset.isSeries && rel.isSeries && SeriesGrouping.sameSeries(asset, rel))
+                    }
                     .take(12)
             }
             if (items.isNotEmpty()) {

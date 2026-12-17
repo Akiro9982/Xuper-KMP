@@ -47,6 +47,11 @@ public data class PortalProfile(
     val vodRootColumnIds: List<Long> = emptyList(),
     val homeColumnCode: String? = null,
     val columnRootSelector: Long? = null,
+    /** Credenciales de TMDB para el enriquecimiento (opcional). */
+    val tmdbApiKey: String? = null,
+    val tmdbAccessToken: String? = null,
+    /** Idioma de títulos/sinopsis de TMDB (por defecto es-MX). */
+    val tmdbLanguage: String? = null,
     val note: String? = null,
 ) {
     public fun applyTo(config: XuperConfig) {
@@ -84,6 +89,9 @@ public data class PortalProfile(
         }
         homeColumnCode?.takeIf { it.isNotBlank() }?.let { config.homeColumnCode = it }
         columnRootSelector?.let { config.columnRootSelector = it }
+        tmdbApiKey?.takeIf { it.isNotBlank() }?.let { config.tmdbApiKey = it }
+        tmdbAccessToken?.takeIf { it.isNotBlank() }?.let { config.tmdbAccessToken = it }
+        tmdbLanguage?.takeIf { it.isNotBlank() }?.let { config.tmdbLanguage = it }
     }
 
     /** Claves candidatas en orden de prioridad (la principal primero), sin duplicados. */
@@ -111,6 +119,9 @@ public data class PortalProfile(
         vodRootColumnIds = (vodRootColumnIds + (previous?.vodRootColumnIds ?: emptyList())).distinct(),
         homeColumnCode = homeColumnCode ?: previous?.homeColumnCode,
         columnRootSelector = columnRootSelector ?: previous?.columnRootSelector,
+        tmdbApiKey = tmdbApiKey ?: previous?.tmdbApiKey,
+        tmdbAccessToken = tmdbAccessToken ?: previous?.tmdbAccessToken,
+        tmdbLanguage = tmdbLanguage ?: previous?.tmdbLanguage,
         note = note ?: previous?.note,
     )
 
@@ -157,7 +168,8 @@ public fun PortalProfile.updatesAnything(): Boolean =
         reserve1 != null || registrationKey != null || registrationHost != null || hosts.isNotEmpty() ||
         appId != null || spkgVer != null || sysVersion != null ||
         liveColumnId != null || liveTreeColumnId != null || vodRootColumnId != null ||
-        vodRootColumnIds.isNotEmpty() || homeColumnCode != null || columnRootSelector != null
+        vodRootColumnIds.isNotEmpty() || homeColumnCode != null || columnRootSelector != null ||
+        tmdbApiKey != null || tmdbAccessToken != null || tmdbLanguage != null
 
 /** Vista del perfil para depuración. */
 public fun PortalProfile.describe(): String = buildString {
@@ -168,6 +180,7 @@ public fun PortalProfile.describe(): String = buildString {
     vodRootColumnId?.let { append("vod=").append(it).append(' ') }
     if (vodRootColumnIds.isNotEmpty()) append("vodCandidatas=").append(vodRootColumnIds.size).append(' ')
     homeColumnCode?.let { append("home=").append(it).append(' ') }
+    if (tmdbApiKey != null || tmdbAccessToken != null) append("tmdb=sí ")
 }.trim().ifEmpty { "vacío" }
 
 internal fun JsonObject.str(key: String): String? =

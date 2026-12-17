@@ -12,6 +12,21 @@ val versionProps = Properties().apply {
     if (archivo.exists()) archivo.inputStream().use { load(it) }
 }
 
+// Credenciales TMDB embebidas en el build (títulos/sinopsis en español).
+// `tmdb.properties` de la raíz está en .gitignore (solo la máquina que compila la tiene);
+// el workflow de release las pasa con -PtmdbApiKey/-PtmdbAccessToken desde secretos del
+// repositorio. Sin ninguna: el enriquecimiento queda apagado y se usan datos del portal.
+val tmdbProps = Properties().apply {
+    val archivo = rootProject.file("tmdb.properties")
+    if (archivo.exists()) archivo.inputStream().use { load(it) }
+}
+val tmdbApiKey = (providers.gradleProperty("tmdbApiKey").orNull ?: "")
+    .ifBlank { tmdbProps.getProperty("tmdbApiKey") ?: "" }
+val tmdbAccessToken = (providers.gradleProperty("tmdbAccessToken").orNull ?: "")
+    .ifBlank { tmdbProps.getProperty("tmdbAccessToken") ?: "" }
+val tmdbLanguage = (providers.gradleProperty("tmdbLanguage").orNull ?: "")
+    .ifBlank { tmdbProps.getProperty("tmdbLanguage") ?: "es-MX" }
+
 /** Versión inyectable por el workflow: -PappVersionName=0.2.0. */
 val appVersionName = (project.findProperty("appVersionName") as String?)
     ?: versionProps.getProperty("app.versionName")
@@ -61,6 +76,11 @@ android {
         versionCode = appVersionCode
         versionName = appVersionName
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        // Credenciales TMDB embebidas: la app enriquece títulos/sinopsis/pósters en
+        // español sin configuración del usuario (tmdb.properties o -P del workflow).
+        buildConfigField("String", "TMDB_API_KEY", "\"$tmdbApiKey\"")
+        buildConfigField("String", "TMDB_ACCESS_TOKEN", "\"$tmdbAccessToken\"")
+        buildConfigField("String", "TMDB_LANGUAGE", "\"$tmdbLanguage\"")
     }
 
     buildTypes {

@@ -51,6 +51,7 @@ import com.xuperclean.tv.ui.common.EmptyState
 import com.xuperclean.tv.ui.common.LoadingState
 import com.xuperclean.tv.ui.common.PosterImage
 import com.xuperclean.core.ui.UiState
+import com.xuperclean.core.ui.rememberAssetEnriquecido
 import com.xuperclean.tv.ui.common.rememberAsync
 import com.xuperclean.tv.ui.theme.tvFocusBorder
 
@@ -194,6 +195,7 @@ private fun HeroCard(
     consumirFoco: () -> Boolean,
     alEnfocar: (String) -> Unit,
 ) {
+    val visible = rememberAssetEnriquecido(asset)
     val foco = remember { FocusRequester() }
     LaunchedEffect(Unit) {
         if ((focoGuardado == null || focoGuardado == asset.contentId) && consumirFoco()) {
@@ -211,11 +213,11 @@ private fun HeroCard(
             .height(300.dp)
             .focusRequester(foco)
             .onFocusChanged { if (it.isFocused) alEnfocar(asset.contentId) }
-            .semantics { contentDescription = "Ver ahora: ${asset.name}" },
+            .semantics { contentDescription = "Ver ahora: ${visible.name}" },
         border = tvFocusBorder(grosor = 4.dp),
     ) {
         Box {
-            PosterImage(asset = asset, modifier = Modifier.fillMaxSize(), light = false)
+            PosterImage(asset = visible, modifier = Modifier.fillMaxSize(), light = false)
             Box(Modifier.matchParentSize().background(HeroScrim))
             Row(
                 Modifier
@@ -225,12 +227,12 @@ private fun HeroCard(
             ) {
                 Column(Modifier.weight(1f)) {
                     Text(
-                        text = asset.name,
+                        text = visible.name,
                         style = MaterialTheme.typography.displaySmall,
                         color = Color.White,
                         maxLines = 2,
                     )
-                    val tags = asset.tags
+                    val tags = visible.tags
                     if (!tags.isNullOrEmpty()) {
                         Spacer(Modifier.height(6.dp))
                         Text(

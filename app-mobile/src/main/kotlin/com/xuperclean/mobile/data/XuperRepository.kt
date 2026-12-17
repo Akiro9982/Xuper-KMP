@@ -28,6 +28,8 @@ private object MobilePortalStore : PortalStore {
     override fun savePortalProfile(json: String) = WatchStore.savePortalProfile(json)
     override fun identity(): String? = WatchStore.identity()
     override fun saveIdentity(json: String) = WatchStore.saveIdentity(json)
+    override fun tmdbCache(): String? = WatchStore.tmdbCache()
+    override fun saveTmdbCache(json: String) = WatchStore.saveTmdbCache(json)
 }
 
 /**
@@ -40,6 +42,10 @@ object XuperRepository {
         httpEngine = NetProvider.httpEngine,
         probeClient = NetProvider.okHttpClient,
         store = MobilePortalStore,
+        // Credenciales TMDB embebidas en el build (tmdb.properties / -P del workflow).
+        tmdbApiKeyBuild = com.xuperclean.mobile.BuildConfig.TMDB_API_KEY,
+        tmdbAccessTokenBuild = com.xuperclean.mobile.BuildConfig.TMDB_ACCESS_TOKEN,
+        tmdbLanguageBuild = com.xuperclean.mobile.BuildConfig.TMDB_LANGUAGE,
     )
 
     suspend fun session(): ActiveData = impl.session()
@@ -80,6 +86,12 @@ object XuperRepository {
 
     /** Copia fresca de la ficha si existe (sin petición al portal). */
     fun itemDataCachedPeek(contentId: String, type: String) = impl.itemDataCachedPeek(contentId, type)
+
+    /** Enriquecimiento TMDB: título/sinopsis en español, episodios con captura (best-effort). */
+    suspend fun enrich(asset: VodAsset) = impl.enrich(asset)
+
+    /** Copia fresca del enriquecimiento TMDB, sin petición. */
+    fun enrichCachedPeek(asset: VodAsset) = impl.enrichCachedPeek(asset)
 
     suspend fun playTicket(asset: VodAsset, episode: EpisodeInfo? = null): PlayTicket =
         impl.playTicket(asset, episode)

@@ -117,6 +117,9 @@ jobs:
       VERSION: ${{ needs.prepare.outputs.version }}
       CHANNEL: ${{ matrix.channel }}
       SELECTED: ${{ contains(needs.prepare.outputs.channels, format('"{0}"', matrix.channel)) }}
+      # Secretos opcionales: si no existen, las APK se construyen sin enriquecimiento TMDB.
+      TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
+      TMDB_ACCESS_TOKEN: ${{ secrets.TMDB_ACCESS_TOKEN }}
     steps:
       - name: Checkout
         if: env.SELECTED == 'true'
@@ -177,6 +180,8 @@ jobs:
           chmod +x gradlew
           ./gradlew ":app-${CHANNEL}:assembleRelease" \
             -PappVersionName="$VERSION" \
+            -PtmdbApiKey="${TMDB_API_KEY:-}" \
+            -PtmdbAccessToken="${TMDB_ACCESS_TOKEN:-}" \
             --no-daemon --console=plain
 
           APK=$(find "app-${CHANNEL}/build/outputs/apk/release" -maxdepth 1 -type f -name '*.apk' | head -n 1)
@@ -211,6 +216,9 @@ jobs:
     runs-on: windows-latest
     env:
       VERSION: ${{ needs.prepare.outputs.version }}
+      # Secretos opcionales: si no existen, el MSI se construye sin enriquecimiento TMDB.
+      TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
+      TMDB_ACCESS_TOKEN: ${{ secrets.TMDB_ACCESS_TOKEN }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -248,7 +256,7 @@ jobs:
       - name: Empaquetar MSI por usuario
         shell: pwsh
         run: |
-          .\gradlew.bat :desktop:packageMsi "-PappVersionName=$env:VERSION" --no-daemon --console=plain
+          .\gradlew.bat :desktop:packageMsi "-PappVersionName=$env:VERSION" "-PtmdbApiKey=$env:TMDB_API_KEY" "-PtmdbAccessToken=$env:TMDB_ACCESS_TOKEN" --no-daemon --console=plain
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Preparar artefacto

@@ -51,6 +51,11 @@ desktop/resources/windows/mpv/*.7z
 *.jks
 *.keystore
 keystore.properties
+
+# Credenciales TMDB embebidas en los builds (solo la máquina que compila).
+# NUNCA se versionan: el workflow de release las pasa con -PtmdbApiKey / -PtmdbAccessToken
+# desde los secretos del repositorio. Ver tmdb.properties.example.
+tmdb.properties
 signing.properties
 
 # IDE (IntelliJ IDEA / Android Studio)

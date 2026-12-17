@@ -86,6 +86,7 @@ fun main(args: Array<String>) {
                     window = window,
                     windowState = estado,
                     onClose = { abierto = false },
+                    onCambiarEpisodio = {},
                 )
             } else {
                 Box(Modifier.fillMaxSize())

@@ -68,6 +68,15 @@ public object SeriesGrouping {
     /** Número de temporada del nombre; 1 si no lleva sufijo. */
     public fun seasonNumber(title: String): Int = seasonOrNull(title) ?: 1
 
+    /**
+     * Temporada de un asset: primero la del nombre visible y, si no lleva sufijo,
+     * la del alias (`Star vs. the Forces of Evil S2`). 1 si ninguna la indica.
+     */
+    public fun seasonOf(asset: VodAsset): Int =
+        seasonOrNull(asset.name)
+            ?: asset.alias?.takeIf { it.isNotBlank() }?.let(::seasonOrNull)
+            ?: 1
+
     /** Temporada que indica el nombre del capítulo, o null si no la indica. */
     public fun seasonFromEpisode(title: String?): Int? {
         val limpio = title?.takeIf { it.isNotBlank() } ?: return null
@@ -137,7 +146,7 @@ public object SeriesGrouping {
             // y otra con el ya doblado. Se conservan todas, pero el nombre visible es el
             // doblado (la app está en español); el resto son copias que la ficha fusiona
             // para quedarse con los episodios y las pistas de audio de cada una.
-            val porTemporada = grupo.groupBy { seasonNumber(it.name) }
+            val porTemporada = grupo.groupBy { seasonOf(it) }
             val temporadas = porTemporada
                 .map { (numero, assets) ->
                     val ordenadas = assets.sortedByDescending { isLocalized(it) }
@@ -202,10 +211,19 @@ public object SeriesGrouping {
     public fun seasonsOf(series: List<VodAsset>, asset: VodAsset): List<SeasonEntry> {
         val todos = (series + asset).distinctBy { it.contentId }
         return group(todos)
-            .firstOrNull { grupo -> grupo.seasons.any { it.asset.contentId == asset.contentId } }
+            .firstOrNull { grupo ->
+                grupo.seasons.any { temporada ->
+                    temporada.asset.contentId == asset.contentId ||
+                        temporada.variantes.any { it.contentId == asset.contentId }
+                }
+            }
             ?.seasons
             .orEmpty()
     }
+
+    /** ¿Los dos assets son la misma serie (aunque sean temporadas o doblajes distintos)? */
+    public fun sameSeries(a: VodAsset, b: VodAsset): Boolean =
+        a.isSeries && b.isSeries && group(listOf(a, b)).size == 1
 }
 
 /** Un resultado de búsqueda: ficha única y título sin sufijo de temporada. */

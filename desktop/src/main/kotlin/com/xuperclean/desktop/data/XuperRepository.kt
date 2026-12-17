@@ -28,6 +28,28 @@ private object DesktopPortalStore : PortalStore {
     override fun savePortalProfile(json: String) = DesktopWatchStore.savePortalProfile(json)
     override fun identity(): String? = DesktopWatchStore.identity()
     override fun saveIdentity(json: String) = DesktopWatchStore.saveIdentity(json)
+    override fun tmdbCache(): String? = DesktopWatchStore.tmdbCache()
+    override fun saveTmdbCache(json: String) = DesktopWatchStore.saveTmdbCache(json)
+}
+
+/**
+ * Credenciales TMDB embebidas en el build: las genera `generarTmdbRecursos`
+ * (desktop/build.gradle.kts) desde `tmdb.properties` de la raíz (gitignoreado)
+ * o los `-PtmdbApiKey/-PtmdbAccessToken` del workflow de release. Viajan dentro
+ * del app-image/MSI: la app funciona sin configurar nada.
+ */
+private val tmdbDelBuild: Triple<String, String, String> by lazy {
+    runCatching {
+        object {}.javaClass.classLoader
+            ?.getResourceAsStream("tmdb_credentials.properties")?.use { entrada ->
+                val props = java.util.Properties().apply { load(entrada) }
+                Triple(
+                    props.getProperty("tmdb.apiKey").orEmpty(),
+                    props.getProperty("tmdb.accessToken").orEmpty(),
+                    props.getProperty("tmdb.language").orEmpty().ifBlank { "es-MX" },
+                )
+            } ?: Triple("", "", "es-MX")
+    }.getOrDefault(Triple("", "", "es-MX"))
 }
 
 /**
@@ -40,7 +62,12 @@ object XuperRepository {
         httpEngine = NetProvider.httpEngine,
         probeClient = NetProvider.okHttpClient,
         store = DesktopPortalStore,
-    )
+        tmdbApiKeyBuild = tmdbDelBuild.first,
+        tmdbAccessTokenBuild = tmdbDelBuild.second,
+    ).apply {
+        // La config (perfil remoto) puede sobrescribir las del build al cargarse; el
+        // enricher lazily se reconstruye cuando eso ocurra.
+    }
 
     suspend fun session(): ActiveData = impl.session()
 
@@ -80,6 +107,12 @@ object XuperRepository {
 
     /** Copia fresca de la ficha si existe (sin petición al portal). */
     fun itemDataCachedPeek(contentId: String, type: String) = impl.itemDataCachedPeek(contentId, type)
+
+    /** Enriquecimiento TMDB: título/sinopsis en español, episodios con captura (best-effort). */
+    suspend fun enrich(asset: VodAsset) = impl.enrich(asset)
+
+    /** Copia fresca del enriquecimiento TMDB, sin petición. */
+    fun enrichCachedPeek(asset: VodAsset) = impl.enrichCachedPeek(asset)
 
     suspend fun playTicket(asset: VodAsset, episode: EpisodeInfo? = null): PlayTicket =
         impl.playTicket(asset, episode)

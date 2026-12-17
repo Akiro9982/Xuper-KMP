@@ -75,6 +75,17 @@ public data class XuperConfig(
      * puerta de versión normal (build retirado cerca del actual).
      */
     var versionRecoveryShortProbes: Int = 64,
+
+    // ---- Enriquecimiento TMDB (títulos/sinopsis en español, pósters y episodios) ----
+    /**
+     * Credenciales de TMDB. Las claves NO viven en el repo: se fijan desde el perfil
+     * remoto (campos `tmdbApiKey`/`tmdbAccessToken`) o del archivo local
+     * `~/.xuper/tmdb.json` (ver [com.xuperclean.core.tmdb.TmdbEnricher.credenciales]).
+     */
+    var tmdbApiKey: String = "",
+    var tmdbAccessToken: String = "",
+    /** Idioma de títulos y sinopsis de TMDB (es-MX, es-ES…). */
+    var tmdbLanguage: String = "es-MX",
 ) {
     public companion object {
         /** Sign key del manifest usada para derivar PORTAL_KEY (referencia). */

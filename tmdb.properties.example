@@ -1,0 +1,25 @@
+# Credenciales TMDB embebidas en los builds de Xuper (escritorio, móvil y TV).
+#
+# Copia este archivo como `tmdb.properties` en la raíz del repositorio:
+#     copy tmdb.properties.example tmdb.properties
+# y reemplaza los valores con tus credenciales de TMDB.
+#
+# - `tmdb.properties` está en .gitignore: nunca se sube a GitHub.
+# - Gradle las inyecta en tiempo de compilación:
+#     * app-mobile / app-tv -> BuildConfig.TMDB_API_KEY / TMDB_ACCESS_TOKEN / TMDB_LANGUAGE
+#     * desktop -> recurso tmdb_credentials.properties dentro del app-image/MSI
+# - El workflow de release (.github/workflows/release.yml) pasa las credenciales
+#   con -PtmdbApiKey / -PtmdbAccessToken desde los secretos del repositorio
+#   (TMDB_API_KEY y TMDB_ACCESS_TOKEN), así que en GitHub Actions este archivo
+#   no es necesario.
+#
+# Sin este archivo (y sin los -P), las apps se construyen igual y funcionan,
+# pero sin enriquecimiento TMDB: se muestran los datos del portal tal cual.
+#
+# Dónde obtenerlas: https://www.themoviedb.org/settings/api
+#   - tmdbApiKey:      "API Key (v3 auth)" (32 caracteres hexadecimales)
+#   - tmdbAccessToken: "API Read Access Token" (empieza con "eyJ...")
+tmdbApiKey=
+tmdbAccessToken=
+# Idioma del enriquecimiento (por defecto es-MX; cualquier código de TMDB sirve).
+tmdbLanguage=es-MX
