@@ -197,6 +197,7 @@ public class XuperRepository(
     private var liveCategoriesAt = 0L
     private val liveColumnCache = LinkedHashMap<Long, Pair<List<Channel>, Long>>(16, 0.75f, true)
     private var homeCache: NextColumnsData? = null
+    @Volatile private var catalogCache: List<VodAsset>? = null
 
     // Cachés en memoria con TTL para ficha, temporadas y búsqueda: abrir una ficha,
     // volver del reproductor o cambiar de pestaña repetía los mismos POSTs al portal.
@@ -332,6 +333,24 @@ public class XuperRepository(
         .flatMap { it.assetList.asSequence() }
         .distinctBy { it.contentId }
         .toList()
+
+    /**
+     * Catálogo ampliado: mezcla home + varias páginas de recomendaciones para que
+     * Películas/Series/Kids/Anime tengan más contenido y variedad.
+     */
+    suspend fun catalogAssets(): List<VodAsset> {
+        catalogCache?.let { return it }
+        val merged = linkedMapOf<String, VodAsset>()
+        homeAssets().forEach { merged[it.contentId] = it }
+        for (page in 1..4) {
+            val data = runCatching {
+                sessionManager.withKickRetry { s -> client.nextColumns(s.account, pageNum = page, pageSize = 30) }
+            }.getOrNull() ?: continue
+            data.recommendList.asSequence().flatMap { it.assetList.asSequence() }.forEach { merged[it.contentId] = it }
+            if ((data.recommendList.size) < 1) break
+        }
+        return merged.values.toList().also { catalogCache = it }
+    }
 
     /**
      * Temporadas hermanas de una serie (el portal las devuelve como assets sueltos).

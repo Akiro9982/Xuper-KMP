@@ -7,22 +7,22 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -32,35 +32,36 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Surface
 import com.xuperclean.core.WatchProgress
+import com.xuperclean.core.fixDisplayText
 import com.xuperclean.core.model.NextColumnsData
 import com.xuperclean.core.model.VodAsset
 import com.xuperclean.core.model.heroDestacado
+import com.xuperclean.core.ui.UiState
+import com.xuperclean.core.ui.design.XuperColors
+import com.xuperclean.core.ui.design.XuperMeta
+import com.xuperclean.core.ui.design.XuperPlayIcon
+import com.xuperclean.core.ui.design.XuperProgressBar
+import com.xuperclean.core.ui.design.XuperSectionTitle
+import com.xuperclean.core.ui.design.xuperType
+import com.xuperclean.core.ui.rememberTmdbInfo
 import com.xuperclean.core.ui.textoErrorAmable
+import com.xuperclean.core.ui.XuperBackdrop
+import com.xuperclean.core.ui.XuperDetailScrim
+import com.xuperclean.core.ui.XuperHeroScrim
+import com.xuperclean.core.ui.XuperHeroScrimLateral
 import com.xuperclean.tv.data.WatchStore
 import com.xuperclean.tv.data.XuperRepository
 import com.xuperclean.tv.ui.common.ErrorState
-import com.xuperclean.tv.ui.common.EmptyState
 import com.xuperclean.tv.ui.common.LoadingState
 import com.xuperclean.tv.ui.common.PosterImage
-import com.xuperclean.core.ui.UiState
-import com.xuperclean.core.ui.rememberAssetEnriquecido
 import com.xuperclean.tv.ui.common.rememberAsync
 import com.xuperclean.tv.ui.theme.tvFocusBorder
-
-/** Degradado del hero (precalculado, un solo objeto). */
-private val HeroScrim = Brush.verticalGradient(
-    0f to Color.Transparent,
-    0.5f to Color.Black.copy(alpha = 0.25f),
-    1f to Color.Black.copy(alpha = 0.80f),
-)
 
 @Composable
 fun DestacadosScreen(
@@ -68,7 +69,6 @@ fun DestacadosScreen(
     onResume: (WatchProgress) -> Unit = { onOpenAsset(it.toVodAsset()) },
     alIrAVivo: () -> Unit = {},
 ) {
-    // Contador de reintentos: al cambiar, la clave de rememberAsync recarga.
     var intento by remember { mutableIntStateOf(0) }
     when (val state = rememberAsync("home-rows-$intento") { XuperRepository.homeRows() }) {
         is UiState.Loading -> LoadingState(Modifier.fillMaxSize())
@@ -90,67 +90,31 @@ private fun HomeContent(
     onResume: (WatchProgress) -> Unit,
 ) {
     val filas = remember(data) { data.recommendList.filter { it.assetList.isNotEmpty() } }
-    val hero = remember(data) {
-        data.recommendList.asSequence()
-            .flatMap { it.assetList.asSequence() }
-            .toList()
-            .heroDestacado()
-    }
+    val hero = remember(data) { data.recommendList.asSequence().flatMap { it.assetList.asSequence() }.toList().heroDestacado() }
     val continuar = remember { WatchStore.resumable() }
-    // Scroll y foco guardables: al volver de un detalle se reentra donde se estaba.
-    // `focoPendiente` se consume una sola vez (la primera tarjeta destino gana).
     val listState = rememberLazyListState()
     var focoGuardado by rememberSaveable { mutableStateOf<String?>(null) }
     var focoPendiente by remember { mutableStateOf(true) }
-    val consumirFoco: () -> Boolean = {
-        if (focoPendiente) {
-            focoPendiente = false
-            true
-        } else {
-            false
-        }
-    }
+    val consumirFoco: () -> Boolean = { if (focoPendiente) { focoPendiente = false; true } else false }
     val alEnfocar: (String) -> Unit = { focoGuardado = it }
 
     LazyColumn(
         state = listState,
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(vertical = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(18.dp),
+        modifier = Modifier.fillMaxSize().background(XuperColors.Fondo),
+        contentPadding = PaddingValues(bottom = 32.dp),
+        verticalArrangement = Arrangement.spacedBy(20.dp),
     ) {
         if (hero != null) {
             item(key = "hero", contentType = "hero") {
-                HeroCard(
-                    asset = hero,
-                    onOpenAsset = onOpenAsset,
-                    focoGuardado = focoGuardado,
-                    consumirFoco = consumirFoco,
-                    alEnfocar = alEnfocar,
-                )
+                HeroCard(hero, onOpenAsset, focoGuardado, consumirFoco, alEnfocar)
             }
         }
         if (continuar.isNotEmpty()) {
             item(key = "continue", contentType = "continue-row") {
-                Column {
-                    Text(
-                        text = "Continuar viendo",
-                        style = MaterialTheme.typography.titleLarge,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.padding(start = 32.dp, bottom = 10.dp),
-                    )
-                    LazyRow(
-                        state = rememberLazyListState(),
-                        contentPadding = PaddingValues(horizontal = 32.dp),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
+                RowSection(title = "Continuar viendo") {
+                    LazyRow(contentPadding = PaddingValues(horizontal = 32.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                         items(continuar, key = { it.assetId }, contentType = { "continue-card" }) { item ->
-                            ContinueCard(
-                                item = item,
-                                onResume = onResume,
-                                focoGuardado = focoGuardado,
-                                consumirFoco = consumirFoco,
-                                alEnfocar = alEnfocar,
-                            )
+                            ContinueCard(item, onResume, focoGuardado, consumirFoco, alEnfocar)
                         }
                     }
                 }
@@ -158,32 +122,27 @@ private fun HomeContent(
         }
         filas.forEach { fila ->
             item(key = "row-${fila.id}", contentType = "poster-row") {
-                Column {
-                    Text(
-                        text = fila.name ?: "",
-                        style = MaterialTheme.typography.titleLarge,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.padding(start = 32.dp, bottom = 10.dp),
-                    )
-                    LazyRow(
-                        state = rememberLazyListState(),
-                        contentPadding = PaddingValues(horizontal = 32.dp),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
+                RowSection(title = (fila.name ?: "").fixDisplayText()) {
+                    LazyRow(contentPadding = PaddingValues(horizontal = 32.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                         items(fila.assetList, key = { it.contentId }, contentType = { "poster" }) { asset ->
-                            RowCard(
-                                asset = asset,
-                                onOpenAsset = onOpenAsset,
-                                focoGuardado = focoGuardado,
-                                consumirFoco = consumirFoco,
-                                alEnfocar = alEnfocar,
-                            )
+                            RowCard(asset, onOpenAsset, focoGuardado, consumirFoco, alEnfocar)
                         }
                     }
                 }
             }
         }
-        item(key = "spacer", contentType = "spacer") { Spacer(Modifier.height(24.dp)) }
+        item(key = "spacer") { Spacer(Modifier.height(8.dp)) }
+    }
+}
+
+@Composable
+private fun RowSection(title: String, content: @Composable () -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        XuperSectionTitle(
+            title = title,
+            modifier = Modifier.padding(horizontal = 32.dp),
+        )
+        content()
     }
 }
 
@@ -195,72 +154,60 @@ private fun HeroCard(
     consumirFoco: () -> Boolean,
     alEnfocar: (String) -> Unit,
 ) {
-    val visible = rememberAssetEnriquecido(asset)
+    val tmdb = rememberTmdbInfo(asset)
+    val titulo = tmdb?.tituloVisible(asset.name)?.takeIf { it.isNotBlank() } ?: asset.name.fixDisplayText()
+    val meta = remember(asset, tmdb) { XuperMeta.partesHero(asset, tmdb) }
+    val sinopsis = tmdb?.sinopsisUtil
+        ?: asset.description?.trim()?.takeIf { it.isNotEmpty() && !it.equals("N/A", true) }
+    val t = xuperType()
     val foco = remember { FocusRequester() }
     LaunchedEffect(Unit) {
         if ((focoGuardado == null || focoGuardado == asset.contentId) && consumirFoco()) {
             runCatching { foco.requestFocus() }
         }
     }
-    // Un único objetivo focuseable: la propia tarjeta («Ver ahora» es solo el rótulo
-    // visual). Antes convivían el Surface pulsable y un Button interior, dos paradas
-    // de foco para la misma acción.
     Surface(
         onClick = { onOpenAsset(asset) },
         modifier = Modifier
             .padding(horizontal = 32.dp)
             .fillMaxWidth()
-            .height(300.dp)
+            .height(420.dp)
             .focusRequester(foco)
             .onFocusChanged { if (it.isFocused) alEnfocar(asset.contentId) }
-            .semantics { contentDescription = "Ver ahora: ${visible.name}" },
+            .semantics { contentDescription = "Ver ahora: $titulo" },
         border = tvFocusBorder(grosor = 4.dp),
     ) {
         Box {
-            PosterImage(asset = visible, modifier = Modifier.fillMaxSize(), light = false)
-            Box(Modifier.matchParentSize().background(HeroScrim))
-            Row(
-                Modifier
-                    .align(Alignment.BottomStart)
-                    .padding(24.dp),
-                verticalAlignment = Alignment.CenterVertically,
+            XuperBackdrop(asset = asset, modifier = Modifier.fillMaxSize())
+            Box(Modifier.matchParentSize().background(XuperHeroScrim))
+            Box(Modifier.matchParentSize().background(XuperHeroScrimLateral))
+            Column(
+                Modifier.align(Alignment.BottomStart).padding(32.dp).fillMaxWidth(0.52f),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        text = visible.name,
-                        style = MaterialTheme.typography.displaySmall,
-                        color = Color.White,
-                        maxLines = 2,
-                    )
-                    val tags = visible.tags
-                    if (!tags.isNullOrEmpty()) {
-                        Spacer(Modifier.height(6.dp))
-                        Text(
-                            text = tags.replace(",", " · "),
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
+                if (meta.isNotEmpty()) {
+                    Text(meta.joinToString(" · "), style = t.meta, color = XuperColors.TextoSecundario, maxLines = 1)
                 }
-                Spacer(Modifier.width(16.dp))
-                Box(
+                Text(titulo, style = t.heroSmall, color = XuperColors.Texto, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                if (!sinopsis.isNullOrBlank()) {
+                    Text(sinopsis, style = t.bodySmall, color = XuperColors.TextoSecundario, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                }
+                Spacer(Modifier.height(4.dp))
+                Row(
                     Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(MaterialTheme.colorScheme.primary)
-                        .padding(horizontal = 20.dp, vertical = 10.dp),
+                        .background(XuperColors.Marfil, androidx.compose.foundation.shape.RoundedCornerShape(10.dp))
+                        .padding(horizontal = 22.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Text(
-                        "Ver ahora",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.onPrimary,
-                    )
+                    XuperPlayIcon(Modifier.size(15.dp), XuperColors.SobreMarfil)
+                    Text("Reproducir", style = t.label, color = XuperColors.SobreMarfil)
                 }
             }
         }
     }
 }
 
-/** Tarjeta de «Continuar viendo»: póster, capítulo y barra de avance (#8). */
 @Composable
 private fun ContinueCard(
     item: WatchProgress,
@@ -271,52 +218,32 @@ private fun ContinueCard(
 ) {
     val asset = remember(item) { item.toVodAsset() }
     val foco = remember { FocusRequester() }
-    LaunchedEffect(Unit) {
-        if (focoGuardado == item.assetId && consumirFoco()) {
-            runCatching { foco.requestFocus() }
-        }
-    }
-    val subtitulo = listOfNotNull(
-        item.episodeLabel,
-        if (item.remainingMinutes > 0) "${item.remainingMinutes} min" else null,
-    ).joinToString(" · ").ifBlank { null }
+    LaunchedEffect(Unit) { if (focoGuardado == item.assetId && consumirFoco()) runCatching { foco.requestFocus() } }
+    val subtitulo = listOfNotNull(item.episodeLabel, if (item.remainingMinutes > 0) "Restan ${item.remainingMinutes} min" else null).joinToString(" · ").ifBlank { null }
+    val t = xuperType()
 
-    Surface(
-        onClick = { onResume(item) },
-        modifier = Modifier
-            .height(150.dp)
-            .width(266.dp)
-            .focusRequester(foco)
-            .onFocusChanged { if (it.isFocused) alEnfocar(item.assetId) },
-        border = tvFocusBorder(),
-    ) {
-        Box {
-            PosterImage(
-                asset = asset,
-                modifier = Modifier.fillMaxSize(),
-                showTitle = true,
-                light = true,
-                subtitle = subtitulo,
-            )
-            Box(
-                Modifier
-                    .align(Alignment.BottomStart)
-                    .fillMaxWidth()
-                    .height(3.dp)
-                    .background(Color.White.copy(alpha = 0.28f)),
-            )
-            Box(
-                Modifier
-                    .align(Alignment.BottomStart)
-                    .fillMaxWidth(item.fraction.toFloat().takeIf { it > 0f } ?: 0.02f)
-                    .height(3.dp)
-                    .background(MaterialTheme.colorScheme.primary),
-            )
+    Column(Modifier.width(300.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Surface(
+            onClick = { onResume(item) },
+            modifier = Modifier.fillMaxWidth().height(168.dp).focusRequester(foco).onFocusChanged { if (it.isFocused) alEnfocar(item.assetId) },
+            border = tvFocusBorder(),
+        ) {
+            Box {
+                PosterImage(asset = asset, modifier = Modifier.fillMaxSize(), showTitle = false, light = true)
+                Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = 0.dp)) {
+                    XuperProgressBar(
+                        progress = item.fraction.toFloat().coerceIn(0.02f, 1f),
+                        alto = 4.dp,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            }
         }
+        Text(asset.name.fixDisplayText(), style = t.titleSmall, color = XuperColors.Texto, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (subtitulo != null) Text(subtitulo.fixDisplayText(), style = t.meta, color = XuperColors.TextoSecundario, maxLines = 1)
     }
 }
 
-/** Tarjeta de fila: tamaño fijo (16:9) para no medir imágenes enormes. */
 @Composable
 private fun RowCard(
     asset: VodAsset,
@@ -326,20 +253,16 @@ private fun RowCard(
     alEnfocar: (String) -> Unit,
 ) {
     val foco = remember { FocusRequester() }
-    LaunchedEffect(Unit) {
-        if (focoGuardado == asset.contentId && consumirFoco()) {
-            runCatching { foco.requestFocus() }
+    LaunchedEffect(Unit) { if (focoGuardado == asset.contentId && consumirFoco()) runCatching { foco.requestFocus() } }
+    val t = xuperType()
+    Column(Modifier.width(170.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Surface(
+            onClick = { onOpenAsset(asset) },
+            modifier = Modifier.fillMaxWidth().aspectRatio(2f / 3f).focusRequester(foco).onFocusChanged { if (it.isFocused) alEnfocar(asset.contentId) },
+            border = tvFocusBorder(),
+        ) {
+            PosterImage(asset = asset, modifier = Modifier.fillMaxSize(), showTitle = false, light = true)
         }
-    }
-    Surface(
-        onClick = { onOpenAsset(asset) },
-        modifier = Modifier
-            .height(150.dp)
-            .width(266.dp)
-            .focusRequester(foco)
-            .onFocusChanged { if (it.isFocused) alEnfocar(asset.contentId) },
-        border = tvFocusBorder(),
-    ) {
-        PosterImage(asset = asset, modifier = Modifier.fillMaxSize(), showTitle = true, light = true)
+        Text(asset.name.fixDisplayText(), style = t.bodySmall, color = XuperColors.Texto, maxLines = 2, overflow = TextOverflow.Ellipsis)
     }
 }

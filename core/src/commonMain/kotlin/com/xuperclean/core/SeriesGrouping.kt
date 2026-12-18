@@ -46,7 +46,8 @@ public object SeriesGrouping {
     /** Minúsculas, sin acentos y con espacios colapsados. */
     public fun normalize(text: String): String = buildString(text.length) {
         text.lowercase().forEach { c ->
-            append(Acentos[c] ?: c)
+            val mapped = Acentos[c] ?: c
+            append(if (mapped.isLetterOrDigit() || mapped == ' ') mapped else ' ')
         }
     }.replace(Regex("""\s+"""), " ").trim()
 

@@ -1,7 +1,8 @@
-package com.xuperclean.core.model
+﻿package com.xuperclean.core.model
 
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import com.xuperclean.core.fixDisplayText
 
 // ------------------------------------------------------------------ VOD
 
@@ -9,7 +10,7 @@ import kotlinx.serialization.Serializable
 public data class VodAsset(
     @SerialName("contentId") val contentId: String,
     val name: String = "",
-    /** "1" = película, "0" = serie/teleplay (campo `type` de los ítems de búsqueda). */
+    /** "1" = pelÃ­cula, "0" = serie/teleplay (campo `type` de los Ã­tems de bÃºsqueda). */
     val type: String? = null,
     val alias: String? = null,
     @SerialName("contentType") val contentType: String? = null,
@@ -90,7 +91,7 @@ public data class AssetData(
     )
 }
 
-// ------------------------------------------------------------------ reproducción
+// ------------------------------------------------------------------ reproducciÃ³n
 
 @Serializable
 public data class LicenseEntry(
@@ -136,7 +137,7 @@ public data class EpisodeTicket(
     @SerialName("totalMovieList") val totalMovieList: List<QualityGroup> = emptyList(),
     @SerialName("subtitleList") val subtitleList: List<Subtitle> = emptyList(),
 ) {
-    /** Todas las variantes de vídeo del episodio (todas las calidades). */
+    /** Todas las variantes de vÃ­deo del episodio (todas las calidades). */
     public val variants: List<MovieVariant>
         get() = totalMovieList.flatMap { it.movieList }
 }
@@ -195,7 +196,7 @@ public data class NextColumnsData(
     @SerialName("totalSize") val totalSize: Int? = null,
 )
 
-// ------------------------------------------------------------------ búsqueda
+// ------------------------------------------------------------------ bÃºsqueda
 
 @Serializable
 public data class SearchItem(
@@ -238,18 +239,18 @@ public data class SearchGroup(
 )
 
 /**
- * Título de episodio «limpio» para mostrar en la tarjeta de episodio, si el portal
- * lo trae. El nombre crudo habitual («Serie T1_1») no sirve: lleva el nombre de la
- * serie, la temporada y el número. Se acepta solo si no parece crudo (sin guiones
- * bajos ni dígitos); en caso contrario la tarjeta muestra «Episodio N».
+ * TÃ­tulo de episodio Â«limpioÂ» para mostrar en la tarjeta de episodio, si el portal
+ * lo trae. El nombre crudo habitual (Â«Serie T1_1Â») no sirve: lleva el nombre de la
+ * serie, la temporada y el nÃºmero. Se acepta solo si no parece crudo (sin guiones
+ * bajos ni dÃ­gitos); en caso contrario la tarjeta muestra Â«Episodio NÂ».
  */
 public val EpisodeInfo.tituloLimpio: String?
     get() = name?.trim()?.takeIf { it.isNotBlank() && '_' !in it && it.none(Char::isDigit) }
 
 /**
- * Asset destacado para la portada (hero): el primero con póster utilizable, nombre
- * y algún metadato visible (sinopsis, nota o año). Si ninguno trae metadatos,
- * el primero con póster; en último caso, el primero de la lista.
+ * Asset destacado para la portada (hero): el primero con pÃ³ster utilizable, nombre
+ * y algÃºn metadato visible (sinopsis, nota o aÃ±o). Si ninguno trae metadatos,
+ * el primero con pÃ³ster; en Ãºltimo caso, el primero de la lista.
  */
 public fun List<VodAsset>.heroDestacado(): VodAsset? =
     firstOrNull { it.posterList.isNotEmpty() && it.name.isNotBlank() && esDestacable(it) }
@@ -264,3 +265,5 @@ public data class SearchData(
     @SerialName("totalSize") val totalSize: Int = 0,
     @SerialName("searchItemList") val searchItemList: List<SearchGroup> = emptyList(),
 )
+
+

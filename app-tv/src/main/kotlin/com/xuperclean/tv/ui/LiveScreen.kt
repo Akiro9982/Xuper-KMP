@@ -4,7 +4,10 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -33,6 +36,12 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.CircleShape
+import com.xuperclean.core.ui.design.XuperColors
+import com.xuperclean.core.ui.design.XuperShapes
+import com.xuperclean.core.ui.design.xuperType
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -127,15 +136,34 @@ fun LiveScreen(onOpenChannel: (PlayerPayload) -> Unit) {
                 nombre.contains(q) || c.channelNumber?.toString()?.contains(q) == true
             }.map { it.first }
         }
-        CatalogHeader(
-            when {
-                canales == null && nombreCat == null -> "TV en vivo"
-                canales == null -> nombreCat.orEmpty()
-                busqueda.isNotBlank() -> "TV en vivo · ${filtrados.size} de ${canales.size} canales"
-                nombreCat == null -> "TV en vivo · ${canales.size} canales"
-                else -> "$nombreCat · ${canales.size} canales"
-            },
-        )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.padding(start = 32.dp, top = 24.dp, bottom = 16.dp),
+        ) {
+            val (tituloLive, conteoLive) = when {
+                canales == null && nombreCat == null -> "TV en vivo" to null
+                canales == null -> nombreCat.orEmpty() to null
+                busqueda.isNotBlank() ->
+                    "TV en vivo" to "${filtrados.size} de ${canales.size} canales"
+                nombreCat == null -> "TV en vivo" to "${canales.size} canales"
+                else -> nombreCat to "${canales.size} canales"
+            }
+            val t = xuperType()
+            Text(
+                text = tituloLive,
+                style = t.display,
+                color = XuperColors.Texto,
+            )
+            if (conteoLive != null) {
+                Spacer(Modifier.width(12.dp))
+                Text(
+                    text = conteoLive,
+                    style = t.meta,
+                    color = XuperColors.TextoSecundario,
+                    modifier = Modifier.padding(bottom = 4.dp),
+                )
+            }
+        }
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -165,20 +193,24 @@ fun LiveScreen(onOpenChannel: (PlayerPayload) -> Unit) {
                 label = { Text("Buscar canal") },
                 leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                shape = XuperShapes.Control,
                 colors = OutlinedTextFieldDefaults.colors(
-                    focusedTextColor = androidx.compose.material3.MaterialTheme.colorScheme.onSurface,
-                    unfocusedTextColor = androidx.compose.material3.MaterialTheme.colorScheme.onSurface,
-                    focusedContainerColor = androidx.compose.material3.MaterialTheme.colorScheme.surfaceContainerHigh,
-                    unfocusedContainerColor = androidx.compose.material3.MaterialTheme.colorScheme.surfaceContainerHigh,
-                    focusedBorderColor = androidx.compose.material3.MaterialTheme.colorScheme.primary,
-                    unfocusedBorderColor = androidx.compose.material3.MaterialTheme.colorScheme.outline,
-                    focusedLabelColor = androidx.compose.material3.MaterialTheme.colorScheme.primary,
-                    unfocusedLabelColor = androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant,
-                    cursorColor = androidx.compose.material3.MaterialTheme.colorScheme.primary,
+                    focusedTextColor = XuperColors.Texto,
+                    unfocusedTextColor = XuperColors.Texto,
+                    focusedContainerColor = XuperColors.Superficie,
+                    unfocusedContainerColor = XuperColors.Superficie,
+                    focusedBorderColor = XuperColors.Marfil,
+                    unfocusedBorderColor = XuperColors.HairlineFuerte,
+                    focusedLabelColor = XuperColors.TextoSecundario,
+                    unfocusedLabelColor = XuperColors.TextoSecundario,
+                    cursorColor = XuperColors.Marfil,
+                    focusedLeadingIconColor = XuperColors.Texto,
+                    unfocusedLeadingIconColor = XuperColors.TextoSecundario,
                 ),
                 modifier = Modifier
                     .weight(1f)
                     .padding(bottom = 8.dp)
+                    .clip(XuperShapes.Control)
                     .focusRequester(campoFoco),
             )
         }
@@ -218,7 +250,7 @@ fun LiveScreen(onOpenChannel: (PlayerPayload) -> Unit) {
         }
         Box(Modifier.fillMaxSize()) {
             when (val state = cargando) {
-                is UiState.Loading -> LoadingState(Modifier.fillMaxSize())
+                is UiState.Loading -> LoadingState(Modifier.fillMaxSize(), kind = com.xuperclean.core.ui.design.XuperSkeletonKind.ChannelsGrid)
                 is UiState.Error -> ErrorState(
                     mensaje = textoErrorAmable(state.message),
                     onReintentar = { intento++ },
@@ -313,7 +345,7 @@ private fun ChannelCard(
         onClick = onClick,
         modifier = Modifier
             .fillMaxWidth()
-            .height(90.dp)
+            .heightIn(min = 90.dp)
             .focusRequester(foco)
             .onFocusChanged {
                 enfocado = it.isFocused
@@ -338,16 +370,35 @@ private fun ChannelCard(
                         .height(56.dp),
                 )
             }
-            androidx.compose.material3.Text(
-                text = "${channel.channelNumber ?: "·"}  ${channel.alias ?: channel.name}",
-                style = androidx.compose.material3.MaterialTheme.typography.titleMedium,
-                color = if (enfocado) {
-                    androidx.compose.material3.MaterialTheme.colorScheme.onPrimaryContainer
-                } else {
-                    androidx.compose.material3.MaterialTheme.colorScheme.onSurface
-                },
-                maxLines = 2,
-            )
+            val t = xuperType()
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                androidx.compose.material3.Text(
+                    text = channel.alias ?: channel.name,
+                    style = t.titleSmall,
+                    color = XuperColors.Texto,
+                    maxLines = 2,
+                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    androidx.compose.material3.Text(
+                        text = "Canal ${channel.channelNumber ?: "·"}",
+                        style = t.meta,
+                        color = XuperColors.TextoSecundario,
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Box(
+                        Modifier
+                            .size(5.dp)
+                            .clip(CircleShape)
+                            .background(XuperColors.Telon),
+                    )
+                    Spacer(Modifier.width(5.dp))
+                    androidx.compose.material3.Text(
+                        text = "En vivo",
+                        style = t.meta,
+                        color = XuperColors.TelonClaro,
+                    )
+                }
+            }
         }
     }
 }

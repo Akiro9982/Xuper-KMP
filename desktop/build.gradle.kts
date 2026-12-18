@@ -212,6 +212,26 @@ tasks.register<JavaExec>("tmdbProbe") {
     args("--tmdb")
 }
 
+/**
+ * Captura visual de la app de escritorio en un escritorio oculto (sin mostrar
+ * ventana ni robar foco): guarda el inicio en un PNG para auditar la interfaz.
+ */
+tasks.register<JavaExec>("uiShot") {
+    group = "verification"
+    description = "Captura la interfaz de escritorio en un escritorio oculto"
+    mainClass.set("com.xuperclean.desktop.tools.DesktopProbeLauncherKt")
+    classpath = sourceSets["tools"].runtimeClasspath
+    jvmArgs("--enable-native-access=ALL-UNNAMED")
+    systemProperty("xuper.probe.classpath", sourceSets["tools"].runtimeClasspath.asPath)
+    val shotOut = providers.gradleProperty("shotOut").orNull
+    val shotWait = providers.gradleProperty("shotWait").orNull
+    val shotScreen = providers.gradleProperty("shotScreen").orNull
+    args("--shot")
+    if (shotOut != null) args("--out=$shotOut")
+    if (shotWait != null) args("--wait=$shotWait")
+    if (shotScreen != null) args("--screen=$shotScreen")
+}
+
 tasks.register<JavaExec>("liveInfo") {
     group = "verification"
     description = "Muestra los campos disponibles en el catálogo de TV en vivo"

@@ -58,7 +58,8 @@ class SeriesGroupingTest {
     fun `el titulo base ignora mayusculas acentos y sufijo`() {
         assertEquals("un show mas", SeriesGrouping.baseName("Un Show Más T1"))
         assertEquals("un show mas", SeriesGrouping.baseName("Un show más T2"))
-        assertEquals("un show mas: las cintas perdidas", SeriesGrouping.baseName("Un Show Más: Las Cintas Perdidas T1"))
+        // La puntuación (:) se normaliza igual que en TMDB para que el match no falle.
+        assertEquals("un show mas las cintas perdidas", SeriesGrouping.baseName("Un Show Más: Las Cintas Perdidas T1"))
     }
 
     @Test

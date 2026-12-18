@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -13,6 +14,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -44,6 +46,8 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
@@ -52,7 +56,12 @@ import androidx.tv.material3.FilterChip
 import androidx.tv.material3.Surface
 import androidx.tv.material3.Text as TvText
 import androidx.tv.material3.Button
+import androidx.tv.material3.ButtonDefaults
 import androidx.tv.material3.OutlinedButton
+import com.xuperclean.core.ui.design.XuperColors
+import com.xuperclean.core.ui.design.XuperMeta
+import com.xuperclean.core.ui.design.XuperShapes
+import com.xuperclean.core.ui.design.xuperType
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import com.xuperclean.core.SeasonEntry
@@ -64,8 +73,11 @@ import com.xuperclean.core.model.Poster
 import com.xuperclean.core.model.VodAsset
 import com.xuperclean.core.model.tituloLimpio
 import com.xuperclean.core.tmdb.TmdbEpisode
+import com.xuperclean.core.tmdb.TmdbEpisodeMap
 import com.xuperclean.core.tmdb.TmdbInfo
+import com.xuperclean.core.ui.XuperDetailScrim
 import com.xuperclean.core.ui.textoErrorAmable
+import com.xuperclean.core.fixDisplayText
 import com.xuperclean.tv.data.WatchStore
 import com.xuperclean.tv.data.XuperRepository
 import com.xuperclean.tv.ui.CatalogHeader
@@ -80,11 +92,6 @@ import com.xuperclean.tv.ui.theme.tvCardColors
 import com.xuperclean.tv.ui.theme.tvFocusBorder
 import com.xuperclean.tv.ui.theme.tvChipColors
 
-private val DetailScrim = Brush.verticalGradient(
-    0f to Color.Black.copy(alpha = 0.15f),
-    0.55f to Color.Black.copy(alpha = 0.45f),
-    1f to Color.Black.copy(alpha = 0.92f),
-)
 
 @Composable
 fun DetailScreen(
@@ -148,7 +155,7 @@ fun DetailScreen(
     ) {
         XuperRepository.itemData(actual.contentId, type)
     }) {
-        is UiState.Loading -> LoadingState(Modifier.fillMaxSize(), "Cargando ficha")
+        is UiState.Loading -> LoadingState(Modifier.fillMaxSize(), kind = com.xuperclean.core.ui.design.XuperSkeletonKind.Detail)
         is UiState.Error -> ErrorState(
             mensaje = textoErrorAmable(state.message),
             onReintentar = { intento++ },
@@ -262,9 +269,7 @@ private fun DetailContent(
         }
     }
     // Capturas, títulos y sinopsis de episodios por número (TMDB).
-    val episodiosTmdb = remember(tmdb) {
-        tmdb?.temporada?.episodios?.associateBy { it.numero }.orEmpty()
-    }
+    val episodiosTmdb = remember(tmdb) { TmdbEpisodeMap.from(tmdb) }
     val temporadaActual = entradaActual?.number
         ?: SeriesGrouping.seasonOf(asset)
     val reproducir: (PlayerPayload) -> Unit = { destino ->
@@ -352,7 +357,7 @@ private fun DetailContent(
                     .height(320.dp),
             ) {
                 PosterImage(asset = dataHero, modifier = Modifier.fillMaxSize(), light = false)
-                Box(Modifier.matchParentSize().background(DetailScrim))
+                Box(Modifier.matchParentSize().background(XuperDetailScrim))
                 Column(
                     Modifier
                         .align(Alignment.BottomStart)
@@ -360,8 +365,8 @@ private fun DetailContent(
                 ) {
                     Text(
                         text = tituloVisible,
-                        style = MaterialTheme.typography.displaySmall,
-                        color = Color.White,
+                        style = xuperType().heroSmall,
+                        color = XuperColors.Texto,
                         maxLines = 2,
                     )
                     Spacer(Modifier.height(8.dp))
@@ -371,6 +376,14 @@ private fun DetailContent(
                         val primero = episodios.firstOrNull()
                         Button(
                             modifier = Modifier.focusRequester(playFocus),
+                            colors = ButtonDefaults.colors(
+                                containerColor = XuperColors.Marfil,
+                                contentColor = XuperColors.SobreMarfil,
+                                focusedContainerColor = XuperColors.Marfil,
+                                focusedContentColor = XuperColors.SobreMarfil,
+                                pressedContainerColor = XuperColors.Marfil,
+                                pressedContentColor = XuperColors.SobreMarfil,
+                            ),
                             onClick = {
                                 if (isSeries) {
                                     primero?.let {
@@ -401,16 +414,17 @@ private fun DetailContent(
         if (!sinopsis.isNullOrEmpty()) {
             item(key = "sinopsis", contentType = "synopsis") {
                 Column(Modifier.padding(horizontal = 32.dp)) {
+                    val t = xuperType()
                     Text(
                         "Sinopsis",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
+                        style = t.section,
+                        color = XuperColors.Texto,
                     )
                     Spacer(Modifier.height(6.dp))
                     Text(
                         sinopsis,
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = t.body,
+                        color = XuperColors.TextoSecundario,
                     )
                 }
             }
@@ -481,10 +495,10 @@ private fun DetailContent(
                                 indice = fila * columnasEp + columna + 1,
                                 progreso = progresoEps[ep.episode.contentId],
                                 esSiguiente = ep.episode.contentId == siguienteId,
-                                enriquecido = episodiosTmdb[
-                                    ep.episode.seriesNumber?.takeIf { it > 0 }
-                                        ?: (fila * columnasEp + columna + 1)
-                                ],
+                                enriquecido = episodiosTmdb.buscar(
+                                    ep.episode.seriesNumber,
+                                    fila * columnasEp + columna + 1,
+                                ),
                                 onPlay = reproducir,
                                 modifier = Modifier.onFocusChanged { foco ->
                                     if (foco.isFocused) {
@@ -512,19 +526,12 @@ private fun DetailContent(
 private fun MetaLine(asset: VodAsset, tmdb: TmdbInfo? = null) {
     // Formatear una sola vez por asset (la línea se recompone con el foco y el scroll).
     // TMDB manda en nota y año cuando hay match; el resto sale del portal.
-    val partes = remember(asset, tmdb) {
-        buildList {
-            (tmdb?.evaluacion ?: asset.score)?.let { add("%.1f".format(it)) }
-            (tmdb?.anio?.toString() ?: asset.releaseTime?.take(4))?.let { add(it) }
-            asset.duration?.takeIf { it.isNotBlank() }?.let { add(it) }
-            asset.originalCountry?.let { add(it) }
-        }
-    }
+    val partes = remember(asset, tmdb) { XuperMeta.partesFicha(asset, tmdb) }
     if (partes.isNotEmpty()) {
         Text(
             text = partes.joinToString("  ·  "),
-            style = MaterialTheme.typography.labelLarge,
-            color = MaterialTheme.colorScheme.secondary,
+            style = xuperType().meta,
+            color = XuperColors.TextoSecundario,
         )
     }
 }
@@ -562,50 +569,49 @@ private fun EpisodeCard(
         border = tvFocusBorder(),
         modifier = modifier
             .fillMaxWidth()
-            .height(
-                when {
+            .heightIn(
+                min = when {
                     imagen != null -> 204.dp
                     sinopsis != null -> 112.dp
                     else -> 84.dp
                 },
             ),
     ) {
-        Box(Modifier.fillMaxSize()) {
-            Column(Modifier.fillMaxSize()) {
+        Box(Modifier.fillMaxWidth()) {
+            // Sin weight/fillMaxSize: la tarjeta vive en FlowRow con altura no acotada y
+            // el texto quedaba con altura 0 debajo de la captura (invisible en pantalla).
+            Column(Modifier.fillMaxWidth()) {
                 if (imagen != null) {
-                    // Captura del episodio (TMDB) arriba, ancho completo: visible de verdad
-                    // (antes iba con weight junto a un Column fillMaxSize que la dejaba en 0).
                     ImagenRemote(
                         url = imagen,
                         modifier = Modifier.fillMaxWidth().height(120.dp),
                         contentDescription = "Captura del episodio $numero",
-                        cornerRadius = 0.dp,
+                        shape = RoundedCornerShape(0.dp),
                     )
                 }
                 Column(
                     Modifier
                         .fillMaxWidth()
-                        .weight(1f)
-                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
                     verticalArrangement = Arrangement.Center,
                 ) {
                     Text(
                         "Episodio $numero",
                         style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = XuperColors.TextoApagado,
                         maxLines = 1,
                     )
                     Text(
                         titulo ?: numero.toString(),
                         style = if (titulo != null) MaterialTheme.typography.titleSmall else MaterialTheme.typography.titleLarge,
-                        color = MaterialTheme.colorScheme.primary,
+                        color = XuperColors.Texto,
                         maxLines = 1,
                     )
                     if (sinopsis != null) {
                         Text(
                             sinopsis,
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = XuperColors.TextoSecundario,
                             maxLines = 2,
                         )
                     }
@@ -633,7 +639,8 @@ private fun EpisodeCard(
                     color = MaterialTheme.colorScheme.primary,
                     modifier = Modifier
                         .align(Alignment.TopEnd)
-                        .padding(top = 12.dp, end = 12.dp),
+                        .padding(top = 12.dp, end = 12.dp)
+                        .semantics { contentDescription = "Visto" },
                 )
             }
             if (fraccion > 0f && !visto) {
@@ -656,7 +663,7 @@ private fun EpisodeCard(
     }
 }
 
-/** "Quizás te guste": searchByContent con el contentId del título. */
+/** "Relacionados": searchByContent con el contentId del título. */
 @Composable
 private fun RelatedRow(asset: VodAsset, onOpenAsset: (VodAsset) -> Unit, onPlay: (PlayerPayload) -> Unit) {
     when (val state = rememberAsync("related-${asset.contentId}") {
@@ -675,20 +682,21 @@ private fun RelatedRow(asset: VodAsset, onOpenAsset: (VodAsset) -> Unit, onPlay:
                     .take(12)
             }
             if (items.isNotEmpty()) {
-                CatalogHeader("Quizás te guste")
+                CatalogHeader("Relacionados")
                 LazyRow(
                     contentPadding = PaddingValues(horizontal = 32.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     items(items, key = { it.contentId }, contentType = { "related" }) { rel ->
-                        Surface(
-                            onClick = { onOpenAsset(rel) },
-                            modifier = Modifier
-                                .width(220.dp)
-                                .height(124.dp),
-                            border = tvFocusBorder(),
-                        ) {
-                            PosterImage(asset = rel, modifier = Modifier.fillMaxSize(), showTitle = true, light = true)
+                        Column(Modifier.width(150.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Surface(
+                                onClick = { onOpenAsset(rel) },
+                                modifier = Modifier.fillMaxWidth().aspectRatio(2f/3f),
+                                border = tvFocusBorder(),
+                            ) {
+                                PosterImage(asset = rel, modifier = Modifier.fillMaxSize(), showTitle = false, light = true)
+                            }
+                            Text(rel.name.fixDisplayText(), style = MaterialTheme.typography.bodyMedium, color = XuperColors.Texto, maxLines = 2)
                         }
                     }
                 }

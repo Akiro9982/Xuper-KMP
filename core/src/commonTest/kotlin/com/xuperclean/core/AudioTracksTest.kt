@@ -1,4 +1,4 @@
-package com.xuperclean.core
+﻿package com.xuperclean.core
 
 import com.xuperclean.core.model.MovieVariant
 import kotlin.test.Test
@@ -13,6 +13,7 @@ class AudioTracksTest {
     fun normaliza_alias_y_mayusculas() {
         assertEquals("spa", AudioTracks.normalize(" SPA "))
         assertEquals("lat", AudioTracks.normalize("es-MX"))
+        assertEquals("lat", AudioTracks.normalize("es-419"))
         assertEquals("eng", AudioTracks.normalize("EN"))
         assertNull(AudioTracks.normalize("  "))
     }
@@ -24,8 +25,8 @@ class AudioTracksTest {
     }
 
     @Test
-    fun etiqueta_codigo_desconocido_tal_cual() {
-        assertEquals("xyz", AudioTracks.label("xyz"))
+    fun etiqueta_codigo_desconocido_de_forma_legible() {
+        assertEquals("Xyz", AudioTracks.label("xyz"))
         assertEquals("Desconocido", AudioTracks.label(null))
     }
 
@@ -51,8 +52,7 @@ class AudioTracksTest {
 
     @Test
     fun latino_prefiere_pista_spa_del_contenedor() {
-        // El contenedor etiqueta el latino como `spa`, así que debe caer en esa pista.
-        assertEquals(listOf("lat", "spa"), AudioTracks.preferenceChain("lat"))
+        assertEquals(listOf("lat", "spa", "es-419", "es-mx", "es"), AudioTracks.preferenceChain("lat"))
         val disponibles = AudioTracks.from("spa,eng")
         assertEquals("spa", AudioTracks.pick(disponibles, "lat")?.code)
     }
@@ -64,7 +64,7 @@ class AudioTracksTest {
     }
 
     @Test
-    fun idioma_no_disponible_cae_a_la_primera() {
+    fun idioma_no_disponible_cae_al_mejor_prioritario() {
         val disponibles = AudioTracks.from("spa,eng")
         assertEquals("spa", AudioTracks.pick(disponibles, "por")?.code)
     }
@@ -76,12 +76,20 @@ class AudioTracksTest {
     }
 
     @Test
-    fun recoge_idiomas_de_las_variantes() {
+    fun recoge_idiomas_de_las_variantes_y_prioriza_latino() {
         val variantes = listOf(
             MovieVariant(contentId = "a", audioInfo = "eng,lat"),
             MovieVariant(contentId = "b", audioInfo = null),
         )
-        assertEquals(listOf("eng", "lat"), AudioTracks.fromVariants(variantes).map { it.code })
+        assertEquals(listOf("lat", "eng"), AudioTracks.fromVariants(variantes).map { it.code })
         assertNull(AudioTracks.fromVariants(emptyList()).firstOrNull())
+    }
+
+    @Test
+    fun dos_pistas_espanol_se_etiquetan_como_latino_y_espanol() {
+        val codigos = listOf("spa", "spa", "eng")
+        assertEquals("Latino", AudioTracks.labelForTrack(codigos, 0, 2, 1))
+        assertEquals("Español", AudioTracks.labelForTrack(codigos, 1, 2, 2))
+        assertEquals("Inglés", AudioTracks.labelForTrack(codigos, 2, 1, 1))
     }
 }

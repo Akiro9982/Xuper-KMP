@@ -1,13 +1,9 @@
-package com.xuperclean.core
+﻿package com.xuperclean.core
 
 import com.xuperclean.core.model.Subtitle
 
 /**
  * Pista de subtítulo lista para el reproductor.
- *
- * El portal entrega `subtitleList` por episodio con uno o varios ficheros por idioma
- * (normalmente `vtt` y `srt`); aquí se elige el formato más compatible y se expone
- * el MIME que esperan Media3 y mpv.
  */
 public data class SubtitleTrack(
     val language: String,
@@ -21,10 +17,17 @@ public object SubtitleTracks {
     private val Nombres = mapOf(
         "es" to "Español",
         "spa" to "Español",
+        "es-419" to "Español (Latino)",
+        "es-la" to "Español (Latino)",
+        "es-mx" to "Español (Latino)",
+        "lat" to "Español (Latino)",
+        "es-es" to "Español (España)",
         "en" to "Inglés",
         "eng" to "Inglés",
         "pt" to "Portugués",
         "por" to "Portugués",
+        "pt-br" to "Portugués (Brasil)",
+        "pt-pt" to "Portugués (Portugal)",
         "fr" to "Francés",
         "fra" to "Francés",
         "de" to "Alemán",
@@ -37,12 +40,57 @@ public object SubtitleTracks {
         "kor" to "Coreano",
         "zh" to "Chino",
         "zho" to "Chino",
+        "ru" to "Ruso",
+        "rus" to "Ruso",
+        "ar" to "Árabe",
+        "ara" to "Árabe",
+        "hi" to "Hindi",
+        "hin" to "Hindi",
+        "tr" to "Turco",
+        "tur" to "Turco",
+        "pl" to "Polaco",
+        "pol" to "Polaco",
+        "nl" to "Neerlandés",
+        "nld" to "Neerlandés",
+        "sv" to "Sueco",
+        "swe" to "Sueco",
     )
 
     /** Nombre legible del idioma; el código se muestra tal cual si no se conoce. */
     public fun languageLabel(code: String?): String {
-        val limpio = code?.trim()?.lowercase()?.substringBefore('-') ?: return "Desconocido"
-        return Nombres[limpio] ?: code.trim().ifEmpty { "Desconocido" }
+        val raw = code?.trim().orEmpty()
+        if (raw.isEmpty()) return "Desconocido"
+        val limpio = raw.lowercase().replace('_', '-')
+        Nombres[limpio]?.let { return it }
+        val base = limpio.substringBefore('-')
+        if (limpio.startsWith("es-") && limpio != "es-es") return "Español (Latino)"
+        Nombres[base]?.let { return it }
+        return AudioTracks.label(raw)
+    }
+
+    public fun normalize(code: String?): String {
+        val limpio = code?.trim()?.lowercase()?.replace('_', '-') ?: return ""
+        if (limpio.isEmpty()) return ""
+        return when {
+            limpio == "es" || limpio == "spa" -> "es"
+            limpio.startsWith("es-419") || limpio.startsWith("es-la") || limpio.startsWith("es-mx") || limpio == "lat" -> "es-419"
+            limpio == "es-es" -> "es-es"
+            limpio.startsWith("es-") -> "es-419"
+            limpio.startsWith("pt-br") -> "pt-br"
+            limpio.startsWith("pt") -> "pt"
+            limpio.startsWith("en") -> "en"
+            else -> limpio.substringBefore('-')
+        }
+    }
+
+    public fun prioridad(code: String?): Int = when (normalize(code)) {
+        "es-419" -> 0
+        "es" -> 1
+        "es-es" -> 2
+        "en" -> 3
+        "pt-br" -> 4
+        "pt" -> 5
+        else -> 20
     }
 
     /** MIME a partir del tipo declarado o de la extensión de la URL. */
@@ -75,6 +123,8 @@ public object SubtitleTracks {
                 url = elegido.second,
                 mimeType = elegido.first,
             )
-        }.distinctBy { it.language.lowercase() to it.url }
+        }
+            .distinctBy { normalize(it.language) to it.url }
+            .sortedWith(compareBy({ prioridad(it.language) }, { it.label }))
     }
 }

@@ -2,45 +2,30 @@ package com.xuperclean.tv.ui.common
 
 import com.xuperclean.core.ui.UiState
 
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.State
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.tv.material3.Button
-import androidx.tv.material3.MaterialTheme
+import androidx.tv.material3.OutlinedButton
 import androidx.tv.material3.Text
+import com.xuperclean.core.ui.design.XuperColors
+import com.xuperclean.core.ui.design.XuperSkeleton
+import com.xuperclean.core.ui.design.XuperSkeletonKind
+import com.xuperclean.core.ui.design.xuperType
 
 /** Delegado en la implementación común del core (`com.xuperclean.core.ui.UiState`). */
 @Composable
@@ -53,7 +38,6 @@ fun <T> rememberAsync(
 /**
  * Error accionable: mensaje humano (nunca la excepción cruda) + «Reintentar»
  * focuseable. Al aparecer, el botón toma el foco: en TV no hay cursor que lo busque.
- * [accionSecundaria] es una salida opcional (p. ej. «Ir a TV en vivo» desde Destacados).
  */
 @OptIn(androidx.tv.material3.ExperimentalTvMaterial3Api::class)
 @Composable
@@ -64,6 +48,7 @@ fun ErrorState(
     accionSecundaria: String? = null,
     onAccionSecundaria: (() -> Unit)? = null,
 ) {
+    val t = xuperType()
     val focoReintentar = remember { FocusRequester() }
     LaunchedEffect(Unit) { runCatching { focoReintentar.requestFocus() } }
     Column(
@@ -72,9 +57,16 @@ fun ErrorState(
         verticalArrangement = Arrangement.Center,
     ) {
         Text(
+            text = "No se pudo cargar",
+            style = t.section,
+            color = XuperColors.Texto,
+            textAlign = TextAlign.Center,
+        )
+        Spacer(Modifier.height(8.dp))
+        Text(
             text = mensaje,
-            style = MaterialTheme.typography.bodyLarge,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            style = t.body,
+            color = XuperColors.TextoSecundario,
             textAlign = TextAlign.Center,
         )
         Spacer(Modifier.height(18.dp))
@@ -85,8 +77,8 @@ fun ErrorState(
             Text("Reintentar")
         }
         if (accionSecundaria != null && onAccionSecundaria != null) {
-            Spacer(Modifier.height(10.dp))
-            Button(onClick = onAccionSecundaria) {
+            Spacer(Modifier.height(8.dp))
+            OutlinedButton(onClick = onAccionSecundaria) {
                 Text(accionSecundaria)
             }
         }
@@ -94,119 +86,26 @@ fun ErrorState(
 }
 
 /**
- * Esqueleto de carga con brillo continuo (#9): reproduce la silueta de la pantalla
- * (hero + filas de tarjetas con su título) mientras llega el contenido, así el
- * salto al cargar es mínimo. Una sola animación infinita leída en fase de dibujo
- * (`drawBehind`): sin recomposición por frame ni imágenes de relleno, barato en
- * TV de gama baja. Con [compact] = true (sobre el vídeo) muestra tres puntos en
- * cascada + etiqueta en lugar del esqueleto a pantalla completa.
+ * Carga en calma: esqueleto con la silueta de la pantalla real que late suave,
+ * sin texto (un solo alfa en fase de dibujo, barato en TV de gama baja).
+ * Con [compact] = true (sobre el vídeo) solo muestra el indicador.
  */
 @Composable
 fun LoadingState(
     modifier: Modifier = Modifier,
-    label: String = "Cargando",
+    label: String = "",
     compact: Boolean = false,
+    kind: XuperSkeletonKind = XuperSkeletonKind.Hero,
 ) {
     if (compact) {
-        val pulso = rememberInfiniteTransition(label = "puntos")
-        Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
-            Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-                repeat(3) { i ->
-                    val alpha by pulso.animateFloat(
-                        initialValue = 0.25f,
-                        targetValue = 1f,
-                        animationSpec = infiniteRepeatable(
-                            tween(650, delayMillis = i * 170),
-                            RepeatMode.Reverse,
-                        ),
-                        label = "punto$i",
-                    )
-                    Box(
-                        Modifier
-                            .size(11.dp)
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.primary.copy(alpha = alpha)),
-                    )
-                }
-            }
-            Spacer(Modifier.height(14.dp))
-            Text(
-                text = label,
-                style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+        Box(modifier, contentAlignment = Alignment.Center) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(20.dp),
+                color = XuperColors.TextoSecundario,
+                strokeWidth = 2.dp,
             )
         }
         return
     }
-    val paso = rememberInfiniteTransition(label = "brillo")
-        .animateFloat(
-            initialValue = 0f,
-            targetValue = 1f,
-            animationSpec = infiniteRepeatable(
-                tween(1500, easing = LinearEasing),
-                RepeatMode.Restart,
-            ),
-            label = "paso",
-        )
-    Column(
-        modifier.padding(horizontal = 32.dp, vertical = 20.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
-    ) {
-        // Hero: la silueta del destacado que ocupará la pantalla.
-        SkeletonBox(Modifier.fillMaxWidth().weight(1.15f), RoundedCornerShape(16.dp), paso)
-        SkeletonBox(Modifier.size(width = 210.dp, height = 18.dp), RoundedCornerShape(6.dp), paso)
-        Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-            repeat(4) { SkeletonCard(Modifier.weight(1f), paso) }
-        }
-        SkeletonBox(Modifier.size(width = 170.dp, height = 18.dp), RoundedCornerShape(6.dp), paso)
-        Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-            repeat(4) { SkeletonCard(Modifier.weight(1f), paso) }
-        }
-        Spacer(Modifier.weight(0.35f))
-        Text(
-            text = label,
-            style = MaterialTheme.typography.bodyLarge,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.align(Alignment.CenterHorizontally),
-        )
-    }
-}
-
-/** Tarjeta del esqueleto: póster 16:9 + línea de título debajo, como las reales. */
-@Composable
-private fun SkeletonCard(modifier: Modifier = Modifier, paso: State<Float>) {
-    Column(modifier) {
-        SkeletonBox(
-            Modifier.fillMaxWidth().aspectRatio(16f / 9f),
-            RoundedCornerShape(10.dp),
-            paso,
-        )
-        Spacer(Modifier.height(9.dp))
-        SkeletonBox(Modifier.size(width = 92.dp, height = 11.dp), RoundedCornerShape(5.dp), paso)
-    }
-}
-
-/**
- * Bloque del esqueleto con una banda de brillo que lo recorre en diagonal.
- * El progreso se lee dentro de `drawBehind`: el estado anima en fase de dibujo
- * y la composición no se repite por frame.
- */
-@Composable
-private fun SkeletonBox(modifier: Modifier, forma: Shape, paso: State<Float>) {
-    val base = MaterialTheme.colorScheme.surfaceVariant
-    val brillo = lerp(base, MaterialTheme.colorScheme.onSurface, 0.22f)
-    Box(
-        modifier
-            .clip(forma)
-            .drawBehind {
-                val ancho = size.width
-                val centro = -ancho * 0.6f + paso.value * ancho * 2.2f
-                val degradado = Brush.linearGradient(
-                    colors = listOf(base, brillo, base),
-                    start = Offset(centro - ancho * 0.55f, 0f),
-                    end = Offset(centro + ancho * 0.55f, size.height * 0.4f),
-                )
-                drawRect(degradado)
-            },
-    )
+    XuperSkeleton(kind = kind, modifier = modifier)
 }

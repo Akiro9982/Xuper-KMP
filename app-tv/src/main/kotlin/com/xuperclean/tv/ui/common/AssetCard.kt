@@ -34,7 +34,7 @@ fun EmptyState(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         if (accion != null && onAccion != null) {
-            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(16.dp))
             androidx.tv.material3.Button(onClick = onAccion) {
                 Text(accion)
             }

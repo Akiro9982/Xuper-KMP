@@ -1,7 +1,11 @@
 package com.xuperclean.desktop.ui.detail
 
+import com.xuperclean.core.fixDisplayText
+
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -14,7 +18,9 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -43,6 +49,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.xuperclean.core.SeasonEntry
 import com.xuperclean.core.SeasonEpisode
@@ -53,7 +61,19 @@ import com.xuperclean.core.model.Poster
 import com.xuperclean.core.model.VodAsset
 import com.xuperclean.core.model.tituloLimpio
 import com.xuperclean.core.tmdb.TmdbEpisode
+import com.xuperclean.core.tmdb.TmdbEpisodeMap
 import com.xuperclean.core.tmdb.TmdbInfo
+import com.xuperclean.core.ui.XuperDetailScrim
+import com.xuperclean.core.ui.design.XuperBadge
+import com.xuperclean.core.ui.design.XuperButton
+import com.xuperclean.core.ui.design.XuperChip
+import com.xuperclean.core.ui.design.XuperColors
+import com.xuperclean.core.ui.design.XuperMeta
+import com.xuperclean.core.ui.design.XuperPlayIcon
+import com.xuperclean.core.ui.design.XuperPosterCard
+import com.xuperclean.core.ui.design.XuperProgressBar
+import com.xuperclean.core.ui.design.XuperSectionTitle
+import com.xuperclean.core.ui.design.xuperType
 import com.xuperclean.core.ui.textoErrorAmable
 import com.xuperclean.desktop.data.DesktopWatchStore
 import com.xuperclean.desktop.data.XuperRepository
@@ -67,11 +87,6 @@ import com.xuperclean.core.ui.UiState
 import com.xuperclean.desktop.ui.common.rememberAsync
 import com.xuperclean.desktop.ui.player.PlayerPayload
 
-private val DetailScrim = Brush.verticalGradient(
-    0f to Color.Black.copy(alpha = 0.10f),
-    0.55f to Color.Black.copy(alpha = 0.45f),
-    1f to Color.Black.copy(alpha = 0.92f),
-)
 
 @Composable
 fun DetailScreen(
@@ -136,7 +151,7 @@ fun DetailScreen(
     ) {
         XuperRepository.itemData(actual.contentId, type)
     }) {
-        is UiState.Loading -> LoadingState(Modifier.fillMaxSize(), "Cargando ficha")
+        is UiState.Loading -> LoadingState(Modifier.fillMaxSize(), kind = com.xuperclean.core.ui.design.XuperSkeletonKind.Detail)
         is UiState.Error -> ErrorState(
             mensaje = textoErrorAmable(state.message),
             onReintentar = { intento++ },
@@ -267,9 +282,7 @@ private fun DetailContent(
         if (isSeries) DesktopWatchStore.porEpisodio() else emptyMap()
     }
     // Capturas, títulos y sinopsis de episodios por número (TMDB).
-    val episodiosTmdb = remember(tmdb) {
-        tmdb?.temporada?.episodios?.associateBy { it.numero }.orEmpty()
-    }
+    val episodiosTmdb = remember(tmdb) { TmdbEpisodeMap.from(tmdb) }
     val siguienteId = remember(episodios, progresoEps) {
         WatchHistory.siguienteSinVer(episodios.map { it.episode.contentId }, progresoEps)
     }
@@ -287,8 +300,13 @@ private fun DetailContent(
                     .fillMaxWidth()
                     .height(320.dp),
             ) {
-                PosterImage(asset = dataHero, modifier = Modifier.fillMaxSize(), light = false)
-                Box(Modifier.matchParentSize().background(DetailScrim))
+                val backdrop = tmdb?.backdropUrl?.trim()?.takeIf { it.isNotEmpty() }
+                if (backdrop != null) {
+                    ImagenRemote(url = backdrop, contentDescription = null, modifier = Modifier.fillMaxSize())
+                } else {
+                    PosterImage(asset = dataHero, modifier = Modifier.fillMaxSize(), light = false)
+                }
+                Box(Modifier.matchParentSize().background(XuperDetailScrim))
                 FilledIconButton(
                     onClick = onBack,
                     modifier = Modifier
@@ -307,37 +325,33 @@ private fun DetailContent(
                 ) {
                     Text(
                         tituloVisible,
-                        style = MaterialTheme.typography.displaySmall,
-                        color = Color.White,
+                        style = xuperType().heroSmall,
+                        color = XuperColors.Texto,
                         maxLines = 2,
                     )
                     Spacer(Modifier.height(8.dp))
                     MetaLine(asset, tmdb)
-                    Spacer(Modifier.height(16.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        val primero = episodios.firstOrNull()
-                        Button(
-                            onClick = {
-                                if (isSeries) {
-                                    primero?.let {
-                                        reproducir(PlayerPayload.Episode(it.season, it.episode))
-                                    }
-                                } else {
-                                    onPlay(PlayerPayload.Vod(dataHero.copy(name = tituloVisible)))
+                    Spacer(Modifier.height(14.dp))
+                    val primero = episodios.firstOrNull()
+                    XuperButton(
+                        text = if (isSeries) {
+                            "Reproducir T${temporadaActual ?: 1} · E${primero?.episode?.seriesNumber ?: 1}"
+                        } else {
+                            "Reproducir"
+                        },
+                        onClick = {
+                            if (isSeries) {
+                                primero?.let {
+                                    reproducir(PlayerPayload.Episode(it.season, it.episode))
                                 }
-                            },
-                            enabled = !isSeries || primero != null,
-                        ) {
-                            Text(
-                                if (isSeries) {
-                                    "Reproducir T${temporadaActual ?: 1} " +
-                                        "E${primero?.episode?.seriesNumber ?: 1}"
-                                } else {
-                                    "Reproducir"
-                                },
-                            )
-                        }
-                    }
+                            } else {
+                                onPlay(PlayerPayload.Vod(dataHero.copy(name = tituloVisible)))
+                            }
+                        },
+                        enabled = !isSeries || primero != null,
+                        primary = true,
+                        icon = { XuperPlayIcon(Modifier.size(15.dp), XuperColors.SobreMarfil) },
+                    )
                 }
             }
         }
@@ -349,9 +363,9 @@ private fun DetailContent(
         if (!sinopsis.isNullOrEmpty()) {
             item("sinopsis", contentType = "synopsis") {
                 Column(Modifier.padding(horizontal = 32.dp)) {
-                    Text("Sinopsis", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
+                    Text("Sinopsis", style = xuperType().section, color = XuperColors.Texto)
                     Spacer(Modifier.height(6.dp))
-                    Text(sinopsis, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(sinopsis, style = xuperType().body, color = XuperColors.TextoSecundario)
                 }
             }
         }
@@ -359,21 +373,19 @@ private fun DetailContent(
         if (isSeries && temporadas.size > 1) {
             item("temporadas", contentType = "seasons-row") {
                 Column {
-                    Text(
-                        "Temporadas",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.padding(start = 32.dp, bottom = 8.dp),
+                    XuperSectionTitle(
+                        title = "Temporadas",
+                        modifier = Modifier.padding(start = 32.dp, end = 32.dp, bottom = 10.dp),
                     )
                     LazyRow(
                         contentPadding = PaddingValues(horizontal = 32.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         items(temporadas, key = { it.asset.contentId }, contentType = { "season-chip" }) { temporada ->
-                            FilterChip(
+                            XuperChip(
+                                label = temporada.label,
                                 selected = temporada.number == (temporadaActual ?: 1),
                                 onClick = { onSelectSeason(temporada.asset) },
-                                label = { Text(temporada.label) },
                             )
                         }
                     }
@@ -393,13 +405,13 @@ private fun DetailContent(
                 ) {
                     Text(
                         "Episodios",
-                        style = MaterialTheme.typography.titleLarge,
-                        color = MaterialTheme.colorScheme.onSurface,
+                        style = xuperType().section,
+                        color = XuperColors.Texto,
                     )
                     Text(
                         "T${temporadaActual ?: 1} · ${episodios.size} episodios",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = xuperType().meta,
+                        color = XuperColors.TextoSecundario,
                     )
                 }
             }
@@ -411,9 +423,10 @@ private fun DetailContent(
                         reproducir,
                         progreso = progresoEps[ep.episode.contentId],
                         esSiguiente = ep.episode.contentId == siguienteId,
-                        enriquecido = episodiosTmdb[
-                            ep.episode.seriesNumber?.takeIf { it > 0 } ?: indice
-                        ],
+                        enriquecido = episodiosTmdb.buscar(
+                            ep.episode.seriesNumber,
+                            indice,
+                        ),
                     )
                 }
             }
@@ -427,19 +440,13 @@ private fun DetailContent(
 private fun MetaLine(asset: VodAsset, tmdb: TmdbInfo? = null) {
     // Formatear una sola vez por asset (la línea se recompone con el scroll).
     // TMDB manda en nota y año cuando hay match; el resto sale del portal.
-    val partes = remember(asset, tmdb) {
-        buildList {
-            (tmdb?.evaluacion ?: asset.score)?.let { add("%.1f".format(it)) }
-            (tmdb?.anio?.toString() ?: asset.releaseTime?.take(4))?.let { add(it) }
-            asset.duration?.takeIf { it.isNotBlank() }?.let { add(it) }
-            asset.originalCountry?.let { add(it) }
-        }
-    }
+    val partes = remember(asset, tmdb) { XuperMeta.partesFicha(asset, tmdb) }
     if (partes.isNotEmpty()) {
         Text(
-            partes.joinToString("  ·  "),
-            style = MaterialTheme.typography.labelLarge,
-            color = MaterialTheme.colorScheme.secondary,
+            text = partes.joinToString(" · "),
+            style = xuperType().meta,
+            color = XuperColors.TextoSecundario,
+            maxLines = 1,
         )
     }
 }
@@ -500,8 +507,14 @@ private fun EpisodeCard(
         onClick = { onPlay(PlayerPayload.Episode(ep.season, ep.episode)) },
         modifier = Modifier
             .fillMaxWidth()
-            .height(if (imagen != null || sinopsis != null) 116.dp else 88.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+            .heightIn(min = if (imagen != null || sinopsis != null) 116.dp else 88.dp),
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(containerColor = XuperColors.SuperficieAlta),
+        border = if (esSiguiente) {
+            androidx.compose.foundation.BorderStroke(1.5.dp, XuperColors.Telon)
+        } else {
+            androidx.compose.foundation.BorderStroke(1.dp, XuperColors.Hairline)
+        },
     ) {
         Box(Modifier.fillMaxSize()) {
             Row(Modifier.fillMaxSize()) {
@@ -510,78 +523,59 @@ private fun EpisodeCard(
                         url = imagen,
                         modifier = Modifier.width(138.dp).fillMaxHeight(),
                         contentDescription = "Captura del episodio $numero",
-                        cornerRadius = 0.dp,
+                        shape = RoundedCornerShape(topStart = 12.dp, bottomStart = 12.dp, topEnd = 0.dp, bottomEnd = 0.dp),
                     )
                 }
                 Column(
                     Modifier
                         .fillMaxSize()
-                        .padding(horizontal = if (imagen != null) 12.dp else 18.dp, vertical = 10.dp),
+                        .padding(horizontal = if (imagen != null) 12.dp else 16.dp, vertical = 12.dp),
                     verticalArrangement = Arrangement.Center,
                 ) {
                     Text(
                         "Episodio $numero",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = xuperType().labelSmall,
+                        color = XuperColors.TextoApagado,
                         maxLines = 1,
                     )
                     Text(
                         titulo ?: numero.toString(),
-                        style = if (titulo != null) MaterialTheme.typography.titleSmall
-                        else MaterialTheme.typography.titleLarge,
-                        color = MaterialTheme.colorScheme.primary,
+                        style = if (titulo != null) xuperType().titleSmall else xuperType().section,
+                        color = XuperColors.Texto,
                         maxLines = 1,
                     )
                     if (sinopsis != null) {
                         Spacer(Modifier.height(2.dp))
                         Text(
                             sinopsis,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            style = xuperType().labelSmall,
+                            color = XuperColors.TextoSecundario,
                             maxLines = 2,
                         )
                     }
                 }
             }
             when {
-                esSiguiente -> Box(
-                    Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(8.dp)
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(MaterialTheme.colorScheme.primary)
-                        .padding(horizontal = 8.dp, vertical = 3.dp),
-                ) {
-                    Text(
-                        "Siguiente",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onPrimary,
-                    )
-                }
+                esSiguiente -> XuperBadge(
+                    text = "Siguiente",
+                    modifier = Modifier.align(Alignment.TopEnd).padding(8.dp),
+                )
                 visto -> Text(
-                    "Visto ✓",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.primary,
+                    "Visto",
+                    style = xuperType().labelSmall,
+                    color = XuperColors.TextoApagado,
                     modifier = Modifier
                         .align(Alignment.TopEnd)
-                        .padding(top = 12.dp, end = 12.dp),
+                        .padding(top = 12.dp, end = 12.dp)
+                        .semantics { contentDescription = "Visto" },
                 )
             }
             if (fraccion > 0f && !visto) {
-                Box(
-                    Modifier
-                        .align(Alignment.BottomStart)
-                        .fillMaxWidth()
-                        .height(4.dp)
-                        .background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.25f)),
-                ) {
-                    Box(
-                        Modifier
-                            .fillMaxHeight()
-                            .fillMaxWidth(fraccion)
-                            .background(MaterialTheme.colorScheme.primary),
-                    )
-                }
+                XuperProgressBar(
+                    progress = fraccion,
+                    alto = 3.dp,
+                    modifier = Modifier.align(Alignment.BottomStart).fillMaxWidth(),
+                )
             }
         }
     }
@@ -605,19 +599,21 @@ private fun RelatedSection(asset: VodAsset, onOpenAsset: (VodAsset) -> Unit) {
                     .take(12)
             }
             if (items.isNotEmpty()) {
-                CatalogHeader("Quizás te guste")
+                XuperSectionTitle(
+                    title = "Relacionados",
+                    modifier = Modifier.padding(start = 32.dp, end = 32.dp, bottom = 10.dp),
+                )
                 LazyRow(
                     contentPadding = PaddingValues(horizontal = 32.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
                     items(items, key = { it.contentId }, contentType = { "related" }) { rel ->
-                        Card(
+                        XuperPosterCard(
+                            asset = rel,
+                            title = rel.name.fixDisplayText(),
                             onClick = { onOpenAsset(rel) },
-                            modifier = Modifier.width(220.dp).height(124.dp),
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
-                        ) {
-                            Box { PosterImage(asset = rel, modifier = Modifier.fillMaxSize(), showTitle = true) }
-                        }
+                            modifier = Modifier.width(150.dp),
+                        )
                     }
                 }
             }

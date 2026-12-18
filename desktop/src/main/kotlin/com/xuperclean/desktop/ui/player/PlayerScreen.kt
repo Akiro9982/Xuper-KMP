@@ -74,6 +74,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import com.xuperclean.core.SubtitleTrack
 import com.xuperclean.core.model.VodAsset
+import com.xuperclean.core.ui.textoErrorAmable
+import com.xuperclean.core.ui.design.XuperColors
+import com.xuperclean.core.ui.design.XuperShapes
 import com.xuperclean.desktop.data.VodStream
 import com.xuperclean.desktop.data.XuperRepository
 import com.xuperclean.desktop.player.AjusteImagen
@@ -138,6 +141,7 @@ fun PlayerScreen(
     onCambiarEpisodio: (PlayerPayload.Episode) -> Unit,
 ) {
     var resolviendo by remember(payload) { mutableStateOf(true) }
+    var intentoResolucion by remember(payload) { mutableIntStateOf(0) }
     var errorMsg by remember(payload) { mutableStateOf<String?>(null) }
     var streamUrl by remember(payload) { mutableStateOf<String?>(null) }
     var streamHeaders by remember(payload) { mutableStateOf<Map<String, String>>(emptyMap()) }
@@ -349,7 +353,7 @@ fun PlayerScreen(
         onClose()
     }
 
-    LaunchedEffect(payload) {
+    LaunchedEffect(payload, intentoResolucion) {
         try {
             when (val kind = payload) {
                 is PlayerPayload.Live -> {
@@ -417,7 +421,7 @@ fun PlayerScreen(
                 }
             }
         } catch (e: Exception) {
-            errorMsg = e.message ?: "Error resolviendo el stream"
+            errorMsg = textoErrorAmable(e.message)
         } finally {
             resolviendo = false
         }
@@ -485,6 +489,32 @@ fun PlayerScreen(
         streamHeaders = fuente.headers
         fuenteActual = indice
         alternativas = fuentes.filterIndexed { i, _ -> i != indice }.map { it.url to it.headers }
+    }
+
+    /**
+     * Reintento desde el bloque de error: misma secuencia probada de [aplicarFuente]
+     * (parar mpv y limpiar estado antes de lanzar la siguiente URL). Sin alternativas,
+     * se anula la URL y el efecto de resolución vuelve a pedir ticket/fuentes.
+     */
+    fun reintentar() {
+        errorMsg = null
+        val siguiente = alternativas.firstOrNull()
+        mpv?.stop()
+        mpv = null
+        terminado = false
+        resolviendo = true
+        pistasMpv = emptyList()
+        if (!isLive && posicion > 0.0) reanudarEn = posicion
+        if (siguiente != null) {
+            alternativas = alternativas.drop(1)
+            val indice = fuentes.indexOfFirst { it.url == siguiente.first }
+            if (indice >= 0) fuenteActual = indice
+            streamUrl = siguiente.first
+            streamHeaders = siguiente.second
+        } else {
+            streamUrl = null
+            intentoResolucion++
+        }
     }
 
     DisposableEffect(payload) {
@@ -721,7 +751,7 @@ fun PlayerScreen(
     Column(
         Modifier
             .fillMaxSize()
-            .background(Color.Black)
+            .background(XuperColors.Fondo)
             .focusRequester(foco)
             .focusable(),
     ) {
@@ -763,12 +793,25 @@ fun PlayerScreen(
                 )
             }
             if (isLive) {
-                Text(
-                    "● EN VIVO",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.error,
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.padding(end = 12.dp),
-                )
+                ) {
+                    Box(
+                        Modifier
+                            .size(8.dp) // unslop-anything-ignore status-dot
+                            .background(
+                                MaterialTheme.colorScheme.error,
+                                androidx.compose.foundation.shape.CircleShape,
+                            ),
+                    )
+                    Text(
+                        "En vivo",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                }
             }
         }
 
@@ -779,7 +822,7 @@ fun PlayerScreen(
             Modifier
                 .fillMaxWidth()
                 .weight(1f)
-                .background(Color.Black),
+                .background(XuperColors.Fondo),
             contentAlignment = Alignment.Center,
         ) {
             val sinVideo = streamUrl == null || mpvPath == null || errorMsg != null
@@ -788,25 +831,36 @@ fun PlayerScreen(
                 // Sin superficie pesada todavía: aquí el estado sí se puede dibujar
                 if (errorMsg != null) {
                     val mensaje = errorMsg ?: ""
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text(
-                            "No se pudo reproducir",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.error,
-                        )
-                        Spacer(Modifier.height(6.dp))
-                        Text(
-                            mensaje,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 32.dp),
-                        )
+                    Box(
+                        Modifier
+                            .background(XuperColors.Superficie.copy(alpha = 0.94f), XuperShapes.Panel)
+                            .padding(16.dp),
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(
+                                "No se pudo reproducir",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                mensaje,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 32.dp),
+                            )
+                            Spacer(Modifier.height(12.dp))
+                            androidx.compose.material3.Button(onClick = { reintentar() }) {
+                                Text("Reintentar")
+                            }
+                        }
                     }
                 } else if (!resolviendo && mpvPath == null) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Text(
                             "Falta el reproductor mpv",
                             style = MaterialTheme.typography.titleMedium,
+                            color = XuperColors.Texto,
                         )
                         Spacer(Modifier.height(8.dp))
                         Text(
@@ -997,7 +1051,7 @@ fun PlayerScreen(
             "Espacio: pausa   ·   ← →: 10 s   ·   ↑ ↓: volumen   ·   M: silencio   ·   F11: pantalla completa",
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(start = 18.dp, bottom = 8.dp),
+            modifier = Modifier.padding(start = 16.dp, bottom = 8.dp),
         )
         }
         }
@@ -1113,15 +1167,15 @@ private fun PistaConBuffer(
     fraccionBuffer: Float,
     modifier: Modifier = Modifier,
 ) {
-    val primario = MaterialTheme.colorScheme.primary
-    val grisBuffer = Color(0xFFB3B3B3)
-    val pista = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.20f)
+    val primario = XuperColors.Telon
+    val grisBuffer = XuperColors.HairlineFuerte
+    val pista = XuperColors.Hairline
     val f = fraccionReproducida.coerceIn(0f, 1f)
     val fb = fraccionBuffer.coerceIn(0f, 1f).coerceAtLeast(f)
     Box(
         modifier
-            .height(6.dp)
-            .clip(RoundedCornerShape(3.dp))
+            .height(4.dp)
+            .clip(XuperShapes.Badge)
             .background(pista),
     ) {
         Box(Modifier.fillMaxWidth(fb).fillMaxHeight().background(grisBuffer))
@@ -1268,11 +1322,12 @@ private fun SettingsCard(
         Column(Modifier.padding(horizontal = 24.dp, vertical = 20.dp)) {
             Text("Reproducción", style = MaterialTheme.typography.headlineSmall)
             Spacer(Modifier.height(12.dp))
+            // unslop-anything-ignore unvirtualized-list
             Column(
                 Modifier
                     .verticalScroll(androidx.compose.foundation.rememberScrollState())
                     .weight(1f, fill = false),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 if (pistasAudio.isNotEmpty()) {
                     // Pistas reales del contenedor: dos `spa` solo se distinguen por
@@ -1374,16 +1429,17 @@ private fun etiquetasDeAudio(
     codigos: List<String>,
     pistas: List<com.xuperclean.desktop.player.MpvAudioTrack>,
 ): List<String> {
-    val repetidos = mutableMapOf<String, Int>()
+    val normalizados = codigos.mapNotNull { com.xuperclean.core.AudioTracks.normalize(it) }
     return pistas.mapIndexed { i, pista ->
-        val base = codigos.getOrNull(i)
-            ?.let { com.xuperclean.core.AudioTracks.label(it) }
-            ?: pista.lang?.let { com.xuperclean.core.AudioTracks.label(it) }
-            ?: pista.title?.takeIf { it.isNotBlank() }
-            ?: "Pista ${i + 1}"
-        val veces = (repetidos[base] ?: 0) + 1
-        repetidos[base] = veces
-        if (veces > 1) "$base $veces" else base
+        val codigo = normalizados.getOrNull(i) ?: com.xuperclean.core.AudioTracks.normalize(pista.lang)
+        val total = normalizados.count { it == codigo && codigo != null }.let { if (it == 0) 1 else it }
+        val ocurrencia = normalizados.take(i + 1).count { it == codigo && codigo != null }.let { if (it == 0) 1 else it }
+        when {
+            codigo != null -> com.xuperclean.core.AudioTracks.labelForTrack(normalizados, i, total, ocurrencia)
+            !pista.title.isNullOrBlank() -> pista.title!!.trim()
+            pista.lang != null -> com.xuperclean.core.AudioTracks.label(pista.lang)
+            else -> "Pista ${i + 1}"
+        }
     }
 }
 

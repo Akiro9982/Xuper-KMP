@@ -1,4 +1,4 @@
-package com.xuperclean.mobile.data
+﻿package com.xuperclean.mobile.data
 
 import com.xuperclean.core.AudioTrack
 import com.xuperclean.core.SeasonEntry
@@ -18,11 +18,11 @@ import com.xuperclean.core.model.SlbInfo
 import com.xuperclean.core.model.VodAsset
 import com.xuperclean.mobile.net.NetProvider
 
-/** Tipos del core bajo el paquete histórico de la app (los imports no cambian). */
+/** Tipos del core bajo el paquete histÃ³rico de la app (los imports no cambian). */
 typealias VodStream = com.xuperclean.core.data.VodStream
 typealias LiveStream = com.xuperclean.core.data.LiveStream
 
-/** Adaptador del almacén de la app al puerto del repositorio común. */
+/** Adaptador del almacÃ©n de la app al puerto del repositorio comÃºn. */
 private object MobilePortalStore : PortalStore {
     override fun portalProfile(): String? = WatchStore.portalProfile()
     override fun savePortalProfile(json: String) = WatchStore.savePortalProfile(json)
@@ -33,8 +33,8 @@ private object MobilePortalStore : PortalStore {
 }
 
 /**
- * Repositorio de la app: delega en el repositorio único del core con el motor HTTP,
- * el cliente de sondeos y el almacén del móvil. Una sola sesión compartida por pantallas.
+ * Repositorio de la app: delega en el repositorio Ãºnico del core con el motor HTTP,
+ * el cliente de sondeos y el almacÃ©n del mÃ³vil. Una sola sesiÃ³n compartida por pantallas.
  */
 object XuperRepository {
 
@@ -66,13 +66,14 @@ object XuperRepository {
         impl.assetsByProgramType(*types)
 
     suspend fun homeAssets(): List<VodAsset> = impl.homeAssets()
+    suspend fun catalogAssets(): List<VodAsset> = impl.catalogAssets()
 
     suspend fun seasonsFor(asset: VodAsset): List<SeasonEntry> = impl.seasonsFor(asset)
 
-    /** Copia fresca de las temporadas si existe (sin petición al portal). */
+    /** Copia fresca de las temporadas si existe (sin peticiÃ³n al portal). */
     fun seasonsForCachedPeek(asset: VodAsset) = impl.seasonsForCachedPeek(asset)
 
-    /** Índice plano de TODA la serie (para anterior/siguiente del reproductor). */
+    /** Ãndice plano de TODA la serie (para anterior/siguiente del reproductor). */
     suspend fun episodiosSerie(
         asset: VodAsset,
     ): List<com.xuperclean.core.EpisodioSerie> = impl.episodiosSerie(asset)
@@ -84,13 +85,13 @@ object XuperRepository {
 
     suspend fun itemData(contentId: String, type: String) = impl.itemData(contentId, type)
 
-    /** Copia fresca de la ficha si existe (sin petición al portal). */
+    /** Copia fresca de la ficha si existe (sin peticiÃ³n al portal). */
     fun itemDataCachedPeek(contentId: String, type: String) = impl.itemDataCachedPeek(contentId, type)
 
-    /** Enriquecimiento TMDB: título/sinopsis en español, episodios con captura (best-effort). */
+    /** Enriquecimiento TMDB: tÃ­tulo/sinopsis en espaÃ±ol, episodios con captura (best-effort). */
     suspend fun enrich(asset: VodAsset) = impl.enrich(asset)
 
-    /** Copia fresca del enriquecimiento TMDB, sin petición. */
+    /** Copia fresca del enriquecimiento TMDB, sin peticiÃ³n. */
     fun enrichCachedPeek(asset: VodAsset) = impl.enrichCachedPeek(asset)
 
     suspend fun playTicket(asset: VodAsset, episode: EpisodeInfo? = null): PlayTicket =

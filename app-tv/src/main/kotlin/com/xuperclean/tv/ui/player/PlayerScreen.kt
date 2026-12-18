@@ -4,10 +4,8 @@ import android.view.ViewGroup
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Canvas
@@ -50,6 +48,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -79,6 +78,9 @@ import androidx.tv.material3.Button as TvButton
 import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.Surface as TvSurface
 import com.xuperclean.core.SubtitleTrack
+import com.xuperclean.core.ui.textoErrorAmable
+import com.xuperclean.core.ui.design.XuperColors
+import com.xuperclean.core.ui.design.XuperShapes
 import com.xuperclean.core.model.EpisodeInfo
 import com.xuperclean.core.model.VodAsset
 import com.xuperclean.tv.data.VodStream
@@ -147,6 +149,7 @@ fun PlayerScreen(
 ) {
     val context = LocalContext.current
     var resolviendo by remember(payload) { mutableStateOf(true) }
+    var intentoResolucion by remember(payload) { mutableIntStateOf(0) }
     var errorMsg by remember(payload) { mutableStateOf<String?>(null) }
     var streamUrl by remember(payload) { mutableStateOf<String?>(null) }
     var isLive by remember(payload) { mutableStateOf(false) }
@@ -326,8 +329,18 @@ fun PlayerScreen(
         alternativas = fuentes.filterIndexed { i, _ -> i != indice }.map { it.url to it.headers }
     }
 
+    // Reintento del bloque de error: otra fuente si la hay; si no, se resuelve de nuevo.
+    // Lo comparten el botón visible y la tecla central del mando (ver onPreviewKeyEvent).
+    fun reintentar() {
+        errorMsg = null
+        if (streamUrl == null || !usarSiguiente()) {
+            resolviendo = true
+            intentoResolucion++
+        }
+    }
+
     // 1) resolver el stream (live: m3u8 + cabeceras; VOD: ticket + _media.ts)
-    LaunchedEffect(payload) {
+    LaunchedEffect(payload, intentoResolucion) {
         try {
             when (val kind = payload) {
                 is PlayerPayload.Live -> {
@@ -390,7 +403,7 @@ fun PlayerScreen(
                 }
             }
         } catch (e: Exception) {
-            errorMsg = e.message ?: "Error resolviendo el stream"
+            errorMsg = textoErrorAmable(e.message)
         } finally {
             resolviendo = false
         }
@@ -604,9 +617,13 @@ fun PlayerScreen(
     }
 
     // El foco vive en el Box del reproductor para que el D-pad controle la reproducción.
-    val playerFocus = remember { androidx.compose.ui.focus.FocusRequester() }
+    val playerFocus = remember { FocusRequester() }
+    val reintentarFoco = remember { FocusRequester() }
     LaunchedEffect(playerFocus) { playerFocus.requestFocus() }
     LaunchedEffect(verAjustes) { if (!verAjustes) playerFocus.requestFocus() }
+    LaunchedEffect(errorMsg) {
+        if (errorMsg != null) runCatching { reintentarFoco.requestFocus() }
+    }
 
     BackHandler {
         when {
@@ -619,11 +636,19 @@ fun PlayerScreen(
     Box(
         Modifier
             .fillMaxSize()
-            .background(Color.Black)
+            .background(XuperColors.Fondo)
             .focusRequester(playerFocus)
             .focusable()
             .onPreviewKeyEvent { e ->
                 if (e.type != KeyEventType.KeyUp) return@onPreviewKeyEvent false
+                // Con el error visible, el centro del mando reintenta: el botón «Reintentar»
+                // no recibiría la tecla porque este handler la consume en fase preview.
+                if (errorMsg != null && !resolviendo &&
+                    (e.key == Key.DirectionCenter || e.key == Key.Enter || e.key == Key.Spacebar)
+                ) {
+                    reintentar()
+                    return@onPreviewKeyEvent true
+                }
                 val abierto = overlayVisible
                 when (e.key) {
                     // Arriba/abajo mueven el foco entre la barra y los botones: así se
@@ -720,23 +745,6 @@ fun PlayerScreen(
             )
         } else if (resolviendo) {
             LoadingState(Modifier.align(Alignment.Center), "Conectando", compact = true)
-        } else {
-            Column(
-                Modifier.align(Alignment.Center),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                Text(
-                    "No se pudo reproducir",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.error,
-                )
-                Spacer(Modifier.height(8.dp))
-                Text(
-                    errorMsg ?: "",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
         }
 
         // Índice de la serie en construcción (primera vez que se pulsa anterior/
@@ -749,13 +757,12 @@ fun PlayerScreen(
             )
         }
 
-        // Si el origen falla con la URL ya fijada, el PlayerView queda en negro: se avisa
-        // aquí para que el usuario sepa que puede volver o probar otra fuente (#1).
-        if (streamUrl != null && errorMsg != null) {
+        // Error único (resolución o reproducción): bloque centrado sobre fondo negro.
+        if (!resolviendo && errorMsg != null) {
             Column(
                 Modifier
                     .align(Alignment.Center)
-                    .background(Color.Black.copy(alpha = 0.75f))
+                    .background(XuperColors.Superficie.copy(alpha = 0.96f), XuperShapes.Panel)
                     .padding(horizontal = 32.dp, vertical = 24.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
@@ -771,11 +778,12 @@ fun PlayerScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Spacer(Modifier.height(12.dp))
-                Text(
-                    "Atrás para volver",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = Color.White.copy(alpha = 0.8f),
-                )
+                TvButton(
+                    onClick = { reintentar() },
+                    modifier = Modifier.focusRequester(reintentarFoco),
+                ) {
+                    Text("Reintentar")
+                }
             }
         }
 
@@ -788,8 +796,8 @@ fun PlayerScreen(
             Column(
                 Modifier
                     .fillMaxWidth()
-                    .background(Brush.verticalGradient(listOf(Color(0xE6100B19), Color(0xFF100B19))))
-                    .padding(horizontal = 32.dp, vertical = 18.dp),
+                                        .background(XuperColors.Fondo.copy(alpha = 0.94f))
+                .padding(horizontal = 32.dp, vertical = 16.dp),
             ) {
                 // Fila superior: título y acciones compactas alineadas a la derecha.
                 Row(
@@ -799,7 +807,7 @@ fun PlayerScreen(
                     Text(
                         text = payload.title,
                         style = MaterialTheme.typography.titleLarge,
-                        color = Color.White,
+                        color = XuperColors.Texto,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f),
@@ -818,7 +826,7 @@ fun PlayerScreen(
                             descripcion = "Episodio anterior",
                             etiqueta = null,
                         )
-                        Spacer(Modifier.width(10.dp))
+                        Spacer(Modifier.width(8.dp))
                         BotonOverlay(
                             enfocado = zonaOverlay == ZonaOverlay.EP_SIGUIENTE,
                             onClick = {
@@ -829,7 +837,7 @@ fun PlayerScreen(
                             descripcion = "Episodio siguiente",
                             etiqueta = null,
                         )
-                        Spacer(Modifier.width(10.dp))
+                        Spacer(Modifier.width(8.dp))
                     }
                     BotonOverlay(
                         enfocado = zonaOverlay == ZonaOverlay.IMAGEN,
@@ -843,7 +851,7 @@ fun PlayerScreen(
                         descripcion = "Ajuste de imagen: ${ajusteImagen.etiqueta}",
                         etiqueta = ajusteImagen.etiqueta,
                     )
-                    Spacer(Modifier.width(10.dp))
+                    Spacer(Modifier.width(8.dp))
                     BotonOverlay(
                         enfocado = zonaOverlay == ZonaOverlay.AJUSTES,
                         onClick = {
@@ -857,19 +865,26 @@ fun PlayerScreen(
                 }
                 Spacer(Modifier.height(12.dp))
                 if (isLive) {
-                    LinearProgressIndicator(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(3.dp),
-                        color = MaterialTheme.colorScheme.error,
-                        trackColor = Color.White.copy(alpha = 0.2f),
-                    )
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        "● EN VIVO",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.error,
-                    )
+                    // Estado en palabras, no una barra que nunca progresa: punto + texto.
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Box(
+                            Modifier
+                                .size(8.dp) // unslop-anything-ignore status-dot
+                                .background(
+                                    MaterialTheme.colorScheme.error,
+                                    androidx.compose.foundation.shape.CircleShape,
+                                ),
+                        )
+                        Text(
+                            "En vivo",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = XuperColors.TelonClaro,
+                        )
+                    }
+                    Spacer(Modifier.height(12.dp))
                 } else {
                     // Los estados de progreso se leen dentro de esta sección (vía lambdas):
                     // el sondeo de 500 ms solo recompone la barra, no todo el reproductor.
@@ -943,7 +958,7 @@ private fun PlayerProgressSection(
         Text(
             "${formatTime(pos)} / " + if (dur > 0) formatTime(dur) else "--:--",
             style = MaterialTheme.typography.labelMedium,
-            color = Color.White.copy(alpha = 0.8f),
+            color = XuperColors.TextoSecundario,
             modifier = Modifier.weight(1f),
         )
         Text(
@@ -953,7 +968,7 @@ private fun PlayerProgressSection(
                 "OK elegir · ↓ barra"
             },
             style = MaterialTheme.typography.labelSmall,
-            color = Color.White.copy(alpha = 0.6f),
+            color = XuperColors.TextoApagado,
         )
     }
 }
@@ -988,10 +1003,10 @@ private fun TvSettingsOverlay(
 ) {
     val primerFoco = remember { androidx.compose.ui.focus.FocusRequester() }
     val settingsColors = androidx.tv.material3.ClickableSurfaceDefaults.colors(
-        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-        contentColor = MaterialTheme.colorScheme.onSurface,
-        focusedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
-        focusedContentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+        containerColor = XuperColors.SuperficieAlta,
+        contentColor = XuperColors.Texto,
+        focusedContainerColor = XuperColors.SuperficieMax,
+        focusedContentColor = XuperColors.Texto,
     )
     androidx.compose.runtime.LaunchedEffect(Unit) {
         runCatching { primerFoco.requestFocus() }
@@ -999,7 +1014,7 @@ private fun TvSettingsOverlay(
     Box(
         Modifier
             .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.88f)),
+            .background(XuperColors.Fondo.copy(alpha = 0.92f)),
         contentAlignment = Alignment.Center,
     ) {
         Column(
@@ -1008,27 +1023,28 @@ private fun TvSettingsOverlay(
                 .fillMaxHeight(0.94f)
                 // Panel opaco: sin él el vídeo se ve a través y los textos pierden legibilidad.
                 .background(
-                    MaterialTheme.colorScheme.surface.copy(alpha = 0.98f),
-                    androidx.compose.foundation.shape.RoundedCornerShape(24.dp),
+                    XuperColors.Superficie,
+                    XuperShapes.Panel,
                 )
-                .padding(28.dp),
+                .padding(24.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text(
                 "Reproducción",
                 style = MaterialTheme.typography.headlineSmall,
-                color = Color.White,
+                color = XuperColors.Texto,
             )
             // Título y «Cerrar» fijos; solo la lista se desplaza con el foco.
+            // unslop-anything-ignore unvirtualized-list
             Column(
                 Modifier
                     .weight(1f)
                     .verticalScroll(androidx.compose.foundation.rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
             val hayPistas = pistasAudio.isNotEmpty()
             if (hayPistas) {
-                Text("Audio", style = MaterialTheme.typography.titleSmall, color = Color.White)
+                Text("Audio", style = MaterialTheme.typography.titleSmall, color = XuperColors.Texto)
                 pistasAudio.forEachIndexed { i, pista ->
                     val activa = if (audioElegido >= 0) audioElegido == i else i == audioAuto
                     val enfocar = if (i == 0) Modifier.focusRequester(primerFoco) else Modifier
@@ -1038,15 +1054,15 @@ private fun TvSettingsOverlay(
                         modifier = enfocar.fillMaxWidth(),
                     ) {
                         Text(
-                            text = if (activa) "● ${pista.etiqueta}" else pista.etiqueta,
+                            text = pista.etiqueta,
                             style = MaterialTheme.typography.bodyMedium,
-                            color = if (activa) MaterialTheme.colorScheme.primary else Color.White,
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                            color = if (activa) XuperColors.Texto else XuperColors.TextoSecundario,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
                         )
                     }
                 }
             } else if (audios.size > 1) {
-                Text("Audio", style = MaterialTheme.typography.titleSmall, color = Color.White)
+                Text("Audio", style = MaterialTheme.typography.titleSmall, color = XuperColors.Texto)
                 audios.forEachIndexed { i, pista ->
                     val enfocar = if (i == 0) Modifier.focusRequester(primerFoco) else Modifier
                     TvSurface(
@@ -1055,16 +1071,16 @@ private fun TvSettingsOverlay(
                         modifier = enfocar.fillMaxWidth(),
                     ) {
                         Text(
-                            text = if (pista.code == idiomaAudio) "● ${pista.label}" else pista.label,
+                            text = pista.label,
                             style = MaterialTheme.typography.bodyMedium,
-                            color = if (pista.code == idiomaAudio) MaterialTheme.colorScheme.primary else Color.White,
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                            color = if (pista.code == idiomaAudio) XuperColors.Texto else XuperColors.TextoSecundario,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
                         )
                     }
                 }
             }
             // Encuadre del vídeo: los modos habituales de cualquier reproductor.
-            Text("Imagen", style = MaterialTheme.typography.titleSmall, color = Color.White)
+            Text("Imagen", style = MaterialTheme.typography.titleSmall, color = XuperColors.Texto)
             AjusteImagen.entries.forEachIndexed { i, modo ->
                 // Si no hay idiomas que listar, el foco inicial cae aquí.
                 val enfocar = if (i == 0 && !hayPistas && audios.size <= 1) Modifier.focusRequester(primerFoco) else Modifier
@@ -1074,21 +1090,21 @@ private fun TvSettingsOverlay(
                     modifier = enfocar.fillMaxWidth(),
                 ) {
                     Text(
-                        text = if (modo == ajusteImagen) "● ${modo.etiqueta}" else modo.etiqueta,
+                        text = modo.etiqueta,
                         style = MaterialTheme.typography.bodyMedium,
-                        color = if (modo == ajusteImagen) MaterialTheme.colorScheme.primary else Color.White,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                        color = if (modo == ajusteImagen) XuperColors.Texto else XuperColors.TextoSecundario,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
                     )
                 }
             }
             if (subtitulos.isNotEmpty()) {
-                Text("Subtítulos", style = MaterialTheme.typography.titleSmall, color = Color.White)
+                Text("Subtítulos", style = MaterialTheme.typography.titleSmall, color = XuperColors.Texto)
                 TvSurface(onClick = { onSubtitulo(null) }, colors = settingsColors, modifier = Modifier.fillMaxWidth()) {
                     Text(
-                        text = if (pistaSub == null) "● Desactivados" else "Desactivados",
+                        text = "Desactivados",
                         style = MaterialTheme.typography.bodyMedium,
-                        color = if (pistaSub == null) MaterialTheme.colorScheme.primary else Color.White,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                        color = if (pistaSub == null) XuperColors.Texto else XuperColors.TextoSecundario,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
                     )
                 }
                 subtitulos.forEach { t ->
@@ -1098,10 +1114,10 @@ private fun TvSettingsOverlay(
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Text(
-                            text = if (pistaSub == t.language) "● ${t.label}" else t.label,
+                            text = t.label,
                             style = MaterialTheme.typography.bodyMedium,
-                            color = if (pistaSub == t.language) MaterialTheme.colorScheme.primary else Color.White,
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                            color = if (pistaSub == t.language) XuperColors.Texto else XuperColors.TextoSecundario,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
                         )
                     }
                 }
@@ -1115,7 +1131,7 @@ private fun TvSettingsOverlay(
                     Text(
                         "Tamaño ${(escalaSub * 100).toInt()} %",
                         style = MaterialTheme.typography.bodyMedium,
-                        color = Color.White,
+                        color = XuperColors.Texto,
                     )
                     TvButton(onClick = { onEscala((escalaSub + 0.1f).coerceAtMost(1.8f)) }) {
                         Text("A+")
@@ -1190,13 +1206,12 @@ private fun BotonOverlay(
         },
         label = "boton-contenido",
     )
-    val alto by animateDpAsState(if (enfocado) 42.dp else 38.dp, label = "boton-alto")
     Row(
         modifier = Modifier
-            .height(alto)
+            .height(42.dp)
             .background(contenedor, RoundedCornerShape(50))
             .clickable(onClick = onClick)
-            .padding(horizontal = if (etiqueta == null) 10.dp else 14.dp),
+            .padding(horizontal = if (etiqueta == null) 8.dp else 16.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
@@ -1231,10 +1246,10 @@ private fun BarraProgreso(
     enfocada: Boolean,
     modifier: Modifier = Modifier,
 ) {
-    val primario = MaterialTheme.colorScheme.primary
-    val grosor by animateDpAsState(if (enfocada) 8.dp else 4.dp, label = "barra-grosor")
-    val pista = Color.White.copy(alpha = if (enfocada) 0.26f else 0.16f)
-    val grisBuffer = Color(0xFFB3B3B3).copy(alpha = if (enfocada) 1f else 0.92f)
+    val primario = XuperColors.Telon
+    val grosor = 4.dp
+    val pista = XuperColors.Hairline
+    val grisBuffer = XuperColors.HairlineFuerte
     val f = fraccion.coerceIn(0f, 1f)
     val fb = fraccionBuffer.coerceIn(0f, 1f).coerceAtLeast(f)
     Canvas(modifier.height(24.dp)) {
@@ -1243,7 +1258,7 @@ private fun BarraProgreso(
         val radio = alto / 2f
         if (enfocada) {
             drawRoundRect(
-                color = primario.copy(alpha = 0.40f),
+                color = XuperColors.Marfil.copy(alpha = 0.55f),
                 topLeft = Offset(0f, y - 4.dp.toPx()),
                 size = Size(size.width, alto + 8.dp.toPx()),
                 cornerRadius = CornerRadius(radio + 4.dp.toPx()),
@@ -1316,25 +1331,26 @@ private fun pistasDeAudio(
         it.type == androidx.media3.common.C.TRACK_TYPE_AUDIO
     }
     if (grupos.isEmpty()) return emptyList()
-    val repetidos = mutableMapOf<String, Int>()
+    val normalizados = codigos.mapNotNull { com.xuperclean.core.AudioTracks.normalize(it) }
     val lista = ArrayList<PistaAudio>()
     for (grupo in grupos) {
         for (i in 0 until grupo.length) {
             if (!grupo.isTrackSupported(i)) continue
             val formato = grupo.getTrackFormat(i)
             val posicion = lista.size
-            val base = codigos.getOrNull(posicion)
-                ?.let { com.xuperclean.core.AudioTracks.label(it) }
-                ?: formato.language?.let { com.xuperclean.core.AudioTracks.label(it) }
-                ?: formato.label
-                ?: "Pista ${posicion + 1}"
-            val veces = (repetidos[base] ?: 0) + 1
-            repetidos[base] = veces
+            val codigo = normalizados.getOrNull(posicion) ?: com.xuperclean.core.AudioTracks.normalize(formato.language)
+            val ocurrenciasMismoCodigo = normalizados.count { it == codigo && codigo != null }.let { if (it == 0) 1 else it }
+            val ocurrencia = normalizados.take(posicion + 1).count { it == codigo && codigo != null }.let { if (it == 0) 1 else it }
+            val etiqueta = when {
+                codigo != null -> com.xuperclean.core.AudioTracks.labelForTrack(normalizados, posicion, ocurrenciasMismoCodigo, ocurrencia)
+                !formato.label.isNullOrBlank() -> formato.label!!.trim()
+                else -> "Pista ${posicion + 1}"
+            }
             lista += PistaAudio(
                 grupo = grupo.mediaTrackGroup,
                 indice = i,
                 posicion = posicion,
-                etiqueta = if (veces > 1) "$base $veces" else base,
+                etiqueta = etiqueta,
             )
         }
     }

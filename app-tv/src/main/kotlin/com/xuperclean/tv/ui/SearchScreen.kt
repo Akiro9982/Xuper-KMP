@@ -1,4 +1,4 @@
-package com.xuperclean.tv.ui
+﻿package com.xuperclean.tv.ui
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -41,9 +41,15 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.unit.dp
+import androidx.tv.material3.ClickableSurfaceDefaults
 import androidx.tv.material3.Surface
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.ui.draw.clip
+import com.xuperclean.core.ui.design.XuperColors
+import com.xuperclean.core.ui.design.XuperShapes
 import com.xuperclean.core.model.VodAsset
+import com.xuperclean.core.fixDisplayText
 import com.xuperclean.tv.data.XuperRepository
 import com.xuperclean.core.ui.textoErrorAmable
 import com.xuperclean.tv.ui.common.EmptyState
@@ -56,9 +62,9 @@ import com.xuperclean.tv.ui.theme.tvFocusBorder
 
 @Composable
 fun SearchScreen(onOpenAsset: (VodAsset) -> Unit) {
-    // Consulta y último término buscado guardables: cambiar de pestaña no borra la búsqueda.
-    // El texto vive como TextFieldValue para leer la selección: con el cursor al
-    // principio, «izquierda» debe devolver el foco al panel (ver el preview de abajo).
+    // Consulta y Ãºltimo tÃ©rmino buscado guardables: cambiar de pestaÃ±a no borra la bÃºsqueda.
+    // El texto vive como TextFieldValue para leer la selecciÃ³n: con el cursor al
+    // principio, Â«izquierdaÂ» debe devolver el foco al panel (ver el preview de abajo).
     var campoTexto by rememberSaveable(stateSaver = TextFieldValue.Saver) {
         mutableStateOf(TextFieldValue(""))
     }
@@ -67,19 +73,33 @@ fun SearchScreen(onOpenAsset: (VodAsset) -> Unit) {
     var submitted by rememberSaveable { mutableStateOf("") }
     var intento by remember { mutableIntStateOf(0) }
     val campoFoco = remember { FocusRequester() }
-    // Foco de la primera tarjeta de resultados: desde el campo, «abajo» debe llevar
+    // Foco de la primera tarjeta de resultados: desde el campo, Â«abajoÂ» debe llevar
     // a la rejilla (el propio TextField consume DPAD_DOWN para mover el cursor).
-    // Mismo patrón que LiveScreen (campo → categorías → rejilla).
+    // Mismo patrÃ³n que LiveScreen (campo â†’ categorÃ­as â†’ rejilla).
     val primerFoco = remember { FocusRequester() }
     LaunchedEffect(Unit) { runCatching { campoFoco.requestFocus() } }
 
     Column(Modifier.fillMaxSize()) {
-        CatalogHeader("Explorar")
+        CatalogHeader("Buscar")
         OutlinedTextField(
             value = campoTexto,
             onValueChange = { campoTexto = it },
             label = { Text("Buscar películas y series") },
             singleLine = true,
+            shape = XuperShapes.Control,
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedTextColor = XuperColors.Texto,
+                unfocusedTextColor = XuperColors.Texto,
+                focusedContainerColor = XuperColors.Superficie,
+                unfocusedContainerColor = XuperColors.Superficie,
+                focusedBorderColor = XuperColors.Marfil,
+                unfocusedBorderColor = XuperColors.HairlineFuerte,
+                focusedLabelColor = XuperColors.TextoSecundario,
+                unfocusedLabelColor = XuperColors.TextoSecundario,
+                cursorColor = XuperColors.Marfil,
+                focusedTrailingIconColor = XuperColors.Texto,
+                unfocusedTrailingIconColor = XuperColors.TextoSecundario,
+            ),
             trailingIcon = {
                 if (query.isNotEmpty()) {
                     IconButton(
@@ -89,19 +109,20 @@ fun SearchScreen(onOpenAsset: (VodAsset) -> Unit) {
                             runCatching { campoFoco.requestFocus() }
                         },
                     ) {
-                        Icon(Icons.Filled.Clear, contentDescription = "Borrar búsqueda")
+                        Icon(Icons.Filled.Clear, contentDescription = "Borrar bÃºsqueda")
                     }
                 }
             },
             modifier = Modifier
                 .padding(start = 32.dp, end = 32.dp)
+                .clip(XuperShapes.Control)
                 .fillMaxWidth()
                 .focusRequester(campoFoco)
                 .onPreviewKeyEvent { e ->
                     when {
                         e.type == KeyEventType.KeyDown && e.key == Key.DirectionDown ->
                             runCatching { primerFoco.requestFocus() }.isSuccess
-                        // «Izquierda» con el cursor al principio sale al panel lateral:
+                        // Â«IzquierdaÂ» con el cursor al principio sale al panel lateral:
                         // el TextField consume la tecla para mover el cursor y, sin esto,
                         // el foco queda atrapado en el campo (no se puede volver al rail).
                         // Con el cursor a mitad de texto la tecla sigue editando, como siempre.
@@ -128,7 +149,7 @@ fun SearchScreen(onOpenAsset: (VodAsset) -> Unit) {
             when (val state = rememberAsync("search-$submitted-$intento") {
                 XuperRepository.search(submitted, pageSize = 50)
             }) {
-                is UiState.Loading -> LoadingState(Modifier.fillMaxSize().padding(top = 24.dp))
+                is UiState.Loading -> LoadingState(Modifier.fillMaxSize().padding(top = 24.dp), kind = com.xuperclean.core.ui.design.XuperSkeletonKind.ResultsTv)
                 is UiState.Error -> ErrorState(
                     mensaje = textoErrorAmable(state.message),
                     onReintentar = { intento++ },
@@ -136,12 +157,12 @@ fun SearchScreen(onOpenAsset: (VodAsset) -> Unit) {
                 )
                 is UiState.Ready -> {
                     // Memoizado: teclear en el buscador recompone la pantalla y no debe
-                    // recalcular el aplanado y la agrupación en cada tecla.
+                    // recalcular el aplanado y la agrupaciÃ³n en cada tecla.
                     val resultados = remember(state.value) {
                         val items = state.value.searchItemList
                             .flatMap { it.itemList }
                             .map { it.toVodAsset() }
-                        // Una ficha por serie, uniendo temporadas y títulos alternos por alias (#4).
+                        // Una ficha por serie, uniendo temporadas y tÃ­tulos alternos por alias (#4).
                         com.xuperclean.core.SeriesGrouping.searchResults(items)
                     }
 
@@ -161,8 +182,6 @@ fun SearchScreen(onOpenAsset: (VodAsset) -> Unit) {
                     }
                 }
             }
-        } else {
-            EmptyState("Escribe al menos 3 caracteres para buscar.", Modifier.fillMaxSize())
         }
     }
 }
@@ -173,8 +192,8 @@ private fun SearchGrid(
     onOpenAsset: (VodAsset) -> Unit,
     primerFoco: FocusRequester,
 ) {
-    // Scroll y foco restaurables al volver de un detalle (solo si el usuario ya había
-    // enfocado una tarjeta: al entrar, el foco pertenece al campo de búsqueda).
+    // Scroll y foco restaurables al volver de un detalle (solo si el usuario ya habÃ­a
+    // enfocado una tarjeta: al entrar, el foco pertenece al campo de bÃºsqueda).
     val gridState = rememberLazyGridState()
     var focoGuardado by rememberSaveable { mutableStateOf<String?>(null) }
     var focoPendiente by remember { mutableStateOf(true) }
@@ -206,23 +225,30 @@ private fun SearchGrid(
                     runCatching { foco.requestFocus() }
                 }
             }
-            Surface(
-                onClick = { onOpenAsset(resultado.asset) },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .aspectRatio(16f / 9f)
-                    .focusRequester(foco)
-                    .onFocusChanged { if (it.isFocused) focoGuardado = resultado.asset.contentId },
-                border = tvFocusBorder(),
-            ) {
-                Box {
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Surface(
+                    onClick = { onOpenAsset(resultado.asset) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .aspectRatio(2f / 3f)
+                        .focusRequester(foco)
+                        .onFocusChanged { if (it.isFocused) focoGuardado = resultado.asset.contentId },
+                    border = tvFocusBorder(),
+                    scale = ClickableSurfaceDefaults.scale(focusedScale = 1f, pressedScale = 1f),
+                ) {
                     PosterImage(
                         asset = resultado.cardAsset,
                         modifier = Modifier.fillMaxSize(),
-                        showTitle = true,
+                        showTitle = false,
                         light = true,
                     )
                 }
+                Text(
+                    text = resultado.title.fixDisplayText(),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 2,
+                )
             }
         }
     }

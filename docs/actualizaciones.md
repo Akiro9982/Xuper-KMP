@@ -409,3 +409,77 @@ para agentes está en `AGENTS.md`.
 - No se guardan credenciales ni telemetría de actualizaciones.
 - Las claves privadas viven solo en los secretos de GitHub, nunca en el
   repositorio.
+---
+
+## Historial de versiones
+
+Cada versión publicada tiene su propia entrada en este archivo y su propio release
+en GitHub. Las notas detalladas por canal se generan a partir de los mensajes de
+commit; aquí se resume lo realizado en cada lanzamiento.
+
+### v0.3.0 — 2026-12-18
+
+Rediseño visual completo de las tres apps, sistema de diseño compartido, nuevos
+esqueletos de carga y correcciones de legibilidad en textos y reproductores.
+
+**Compartido (core)**
+- Nuevo sistema de diseño Xuper compartido: tokens de color, tipografía Manrope/Bricolage, formas, espaciado y movimiento; fuentes empaquetadas en móvil, TV y escritorio.
+- Nuevos componentes reutilizables (héroe, tarjetas, botones, chips, insignias, títulos de sección, barra de progreso, logo y esqueletos de carga).
+- Catálogo ampliado con caché en memoria: home más varias páginas de recomendaciones.
+- Audio: normalización de códigos regionales, etiquetas de pistas (Latino/Español, etc.) y orden de preferencia.
+- Subtítulos: etiquetas y prioridad por idioma (Latino, España, etc.).
+- TMDB: mapa de episodios por número/índice y fallback de temporada; corrección de textos con codificación dañada.
+- Portadas: scrims compartidos y carga/caché con fallback.
+
+**Móvil (Android)**
+- Rediseño completo de Inicio, Catálogo, Buscar, Detalle, TV en vivo, Ajustes y reproductor.
+- Esqueletos de carga en Inicio, Catálogo, Buscar, Detalle y TV en vivo.
+- Detalle: episodios con capturas TMDB, títulos y sinopsis con tokens de texto legibles, temporadas y relacionados.
+- Reproductor: cromo con tokens, bloque de error con botón Reintentar, mensajes de conexión legibles y controles visibles.
+- Iconos de lanzador rediseñados.
+
+**TV (Android TV)**
+- Rediseño completo de Inicio, Destacados, Catálogo, Buscar, TV en vivo, Detalle, Ajustes y reproductor con navegación D-pad.
+- Esqueletos de carga adaptados a TV.
+- Detalle: corrección de tarjetas de episodios (texto visible bajo la miniatura; sin peso en altura no acotada), tokens de texto y capturas TMDB.
+- Reproductor: overlay y ajustes con tokens, subtítulos y tamaño legibles, error con Reintentar y foco.
+- Iconos de lanzador rediseñados.
+
+**Escritorio**
+- Rediseño completo de Inicio, Catálogo, Buscar, Detalle, TV en vivo, Ajustes y reproductor.
+- Esqueletos de carga.
+- Reproductor: cromo con tokens, texto "Falta el reproductor mpv" legible, bloque de error con Reintentar, barra de progreso y volumen, autoocultado de controles; sonda `uiShot` en escritorio oculto.
+- Icono rediseñado.
+
+### v0.2.16 — 2026-12-17
+- Agrupación de películas duplicadas (título/alias + año) en home, catálogo, búsqueda y relacionados.
+
+### v0.2.15 — 2026-12-16
+- Enriquecimiento TMDB (títulos, sinopsis, portadas y episodios), catálogos sin series duplicadas y episodios con capturas en TV.
+
+### v0.2.14 — 2026-12-16
+- PortalClasicoTest fuera de la suite sin red (fallaba en CI).
+
+### v0.2.13 — 2026-12-16
+- Rediseño de interfaz, memoria de temporada y saltos de episodio, portadas con caché y de mejor carga.
+
+### v0.2.7 — 2026-12-15
+- Portal clásico (build 43404) y re-registro al cambiar de grupo.
+
+### v0.2.6 — 2026-12-14
+- Pantalla completa maximizada y actualizador de escritorio.
+
+### v0.2.5 — 2026-12-13
+- Corrige el cuadro blanco y la pantalla completa del reproductor de escritorio.
+
+### v0.2.4 — 2026-12-13
+- Correcciones y mejoras de la versión 0.2.4.
+
+### v0.2.3 — 2026-12-10
+- Añadidos nuevos cambios de la versión 0.2.3.
+
+### v0.2.2 — 2026-11-25
+- Añadidos nuevos cambios de la versión 0.2.2.
+
+### v0.2.0 — 2026-11-24
+- Corrección de compilación Android por canal.

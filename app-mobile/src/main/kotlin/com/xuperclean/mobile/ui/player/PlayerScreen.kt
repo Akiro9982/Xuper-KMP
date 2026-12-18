@@ -19,7 +19,6 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.zIndex
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material.icons.filled.Replay10
@@ -39,6 +38,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
 import androidx.media3.exoplayer.video.VideoFrameMetadataListener
@@ -57,7 +57,6 @@ import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
@@ -98,6 +97,8 @@ import androidx.media3.ui.PlayerView
 import com.xuperclean.core.model.EpisodeInfo
 import com.xuperclean.core.model.VodAsset
 import com.xuperclean.core.SubtitleTrack
+import com.xuperclean.core.ui.design.XuperColors
+import com.xuperclean.core.ui.design.XuperShapes
 import com.xuperclean.mobile.data.PlaybackPrefs
 import com.xuperclean.mobile.data.VodStream
 import com.xuperclean.mobile.diag.Diag
@@ -439,7 +440,7 @@ fun PlayerScreen(
                 }
             }
         } catch (e: Exception) {
-            errorMsg = e.message ?: "Error resolviendo el stream"
+            errorMsg = com.xuperclean.core.ui.textoErrorAmable(e.message)
         } finally {
             resolviendo = false
         }
@@ -867,7 +868,7 @@ fun PlayerScreen(
             context.getSystemService(ClipboardManager::class.java)
                 ?.setPrimaryClip(ClipData.newPlainText("Informe Xuper", informe))
         }
-        Toast.makeText(context, "Informe copiado: pégalo en el chat.", Toast.LENGTH_LONG).show()
+        Toast.makeText(context, "Informe copiado", Toast.LENGTH_LONG).show()
         Diag.i("Informe de reproducción copiado (${informe.length} caracteres)")
     }
 
@@ -1023,7 +1024,7 @@ fun PlayerScreen(
     Box(
         Modifier
             .fillMaxSize()
-            .background(Color.Black)
+            .background(XuperColors.Fondo)
             // El gesto vive en la CAJA PADRE, no en una capa hermana: así los botones
             // del panel siempre reciben el toque y sólo el vídeo lo usa para ocultar
             // o mostrar los controles (#19).
@@ -1096,33 +1097,15 @@ fun PlayerScreen(
                     color = MaterialTheme.colorScheme.primary,
                 )
                 Spacer(Modifier.height(10.dp))
-                Text("Conectando…", color = Color.White, style = MaterialTheme.typography.bodyMedium)
+                Text("Conectando…", color = XuperColors.TextoSecundario, style = MaterialTheme.typography.bodyMedium)
             }
-        } else {
-            Column(
-                Modifier.align(Alignment.Center),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                Text(
-                    "No se pudo reproducir",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.error,
-                )
-                Spacer(Modifier.height(8.dp))
-                Text(
-                    errorMsg ?: "",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        }
-
-        // Si el origen falla con la URL ya fijada, el PlayerView queda en negro (#1).
-        if (streamUrl != null && errorMsg != null) {
+        } else if (errorMsg != null) {
+            // Un solo bloque de error para todos los caminos: fondo propio (se lee sobre
+            // cualquier frame), mensaje amable y «Reintentar» siempre visible.
             Column(
                 Modifier
                     .align(Alignment.Center)
-                    .background(Color.Black.copy(alpha = 0.75f))
+                    .background(XuperColors.Superficie.copy(alpha = 0.96f), XuperShapes.Panel)
                     .padding(horizontal = 24.dp, vertical = 20.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
@@ -1137,16 +1120,10 @@ fun PlayerScreen(
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                Spacer(Modifier.height(14.dp))
+                Spacer(Modifier.height(16.dp))
                 androidx.compose.material3.OutlinedButton(onClick = { reintentarAhora() }) {
                     Text("Reintentar")
                 }
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    "Atrás para volver",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = Color.White.copy(alpha = 0.8f),
-                )
             }
         }
 
@@ -1155,8 +1132,8 @@ fun PlayerScreen(
             Row(
                 Modifier
                     .align(Alignment.Center)
-                    .background(Color.Black.copy(alpha = 0.72f), RoundedCornerShape(24.dp))
-                    .padding(horizontal = 18.dp, vertical = 12.dp),
+                    .background(XuperColors.Superficie.copy(alpha = 0.94f), XuperShapes.Card)
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 androidx.compose.material3.CircularProgressIndicator(
@@ -1166,8 +1143,8 @@ fun PlayerScreen(
                 )
                 Spacer(Modifier.size(12.dp))
                 Text(
-                    "Recuperando la conexión… (intento $reintentando)",
-                    color = Color.White,
+                    "Recuperando la conexión…",
+                    color = XuperColors.Texto,
                     style = MaterialTheme.typography.bodySmall,
                 )
             }
@@ -1180,11 +1157,11 @@ fun PlayerScreen(
                 Modifier
                     .align(Alignment.TopCenter)
                     .padding(top = 28.dp)
-                    .background(Color.Black.copy(alpha = 0.72f), RoundedCornerShape(24.dp))
+                    .background(XuperColors.Superficie.copy(alpha = 0.94f), XuperShapes.Card)
                     // Se puede tocar: abre los ajustes, donde está el decodificador y el
                     // informe. La opción no debe quedar escondida justo cuando hace falta.
                     .clickable { touchControls(); verAjustes = true }
-                    .padding(horizontal = 18.dp, vertical = 10.dp),
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 androidx.compose.material3.CircularProgressIndicator(
@@ -1194,8 +1171,8 @@ fun PlayerScreen(
                 )
                 Spacer(Modifier.size(10.dp))
                 Text(
-                    "Ajustando la imagen… (toca para ajustes)",
-                    color = Color.White,
+                    "Ajustando la imagen…",
+                    color = XuperColors.Texto,
                     style = MaterialTheme.typography.bodySmall,
                 )
             }
@@ -1215,7 +1192,7 @@ fun PlayerScreen(
                     .align(Alignment.BottomStart)
                     .fillMaxWidth()
                     .graphicsLayer { alpha = opacidadControles }
-                    .background(Brush.verticalGradient(listOf(Color(0xE6100B19), Color(0xFF100B19))))
+                    .background(XuperColors.Fondo.copy(alpha = 0.94f))
                     .navigationBarsPadding()
                     .padding(horizontal = 16.dp, vertical = 10.dp),
             ) {
@@ -1223,7 +1200,7 @@ fun PlayerScreen(
                     Text(
                         text = payload.title,
                         style = MaterialTheme.typography.titleMedium,
-                        color = Color.White,
+                        color = XuperColors.Texto,
                         modifier = Modifier.weight(1f),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -1232,35 +1209,41 @@ fun PlayerScreen(
                         Icon(
                             Icons.Filled.Settings,
                             contentDescription = "Ajustes de reproducción",
-                            tint = Color.White,
+                            tint = XuperColors.Texto,
                         )
                     }
                     IconButton(onClick = { touchControls(); inmersivo = !inmersivo }) {
                         Icon(
                             if (inmersivo) Icons.Filled.FullscreenExit else Icons.Filled.Fullscreen,
                             contentDescription = if (inmersivo) "Salir de pantalla completa" else "Pantalla completa",
-                            tint = Color.White,
+                            tint = XuperColors.Texto,
                         )
                     }
                     IconButton(onClick = onClose) {
-                        Icon(Icons.Filled.Close, contentDescription = "Cerrar", tint = Color.White)
+                        Icon(Icons.Filled.Close, contentDescription = "Cerrar", tint = XuperColors.Texto)
                     }
                 }
                 // «EN VIVO» depende del CONTENIDO, no de la duración: al cambiar de
                 // fuente o al recrear el motor la duración pasa por 0 y antes eso
                 // convertía cualquier VOD en un directo.
                 if (isLive) {
-                    LinearProgressIndicator(
-                        modifier = Modifier.fillMaxWidth().height(3.dp),
-                        color = MaterialTheme.colorScheme.error,
-                        trackColor = Color.White.copy(alpha = 0.2f),
-                    )
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        "● EN VIVO",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.error,
-                    )
+                    // Estado en palabras, no una barra que nunca progresa: punto + texto.
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Box(
+                            Modifier
+                                .size(8.dp) // unslop-anything-ignore status-dot
+                                .background(XuperColors.Telon, CircleShape),
+                        )
+                        Text(
+                            "En vivo",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = XuperColors.TelonClaro,
+                        )
+                    }
+                    Spacer(Modifier.height(8.dp))
                 } else {
                     // Progreso confinado en su propia sección: el sondeo de 500 ms solo
                     // recompone el slider y los tiempos, no los controles ni el overlay.
@@ -1298,24 +1281,27 @@ fun PlayerScreen(
                     enabled = durationMs > 0,
                     onClick = { touchControls(); player.seekTo((player.currentPosition - 10_000).coerceAtLeast(0)) },
                 ) {
-                    Icon(Icons.Filled.Replay10, "Retroceder 10 segundos", tint = MaterialTheme.colorScheme.primary)
+                    Icon(Icons.Filled.Replay10, "Retroceder 10 segundos", tint = Color.White)
                 }
-                androidx.compose.material3.FilledIconButton(onClick = {
-                    touchControls()
-                    if (player.isPlaying) player.pause() else player.play()
-                }) {
+                androidx.compose.material3.FilledIconButton(
+                    onClick = {
+                        touchControls()
+                        if (player.isPlaying) player.pause() else player.play()
+                    },
+                    modifier = Modifier.size(48.dp),
+                ) {
                     Icon(
                         imageVector = if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
                         contentDescription = if (isPlaying) "Pausar" else "Reproducir",
                         tint = MaterialTheme.colorScheme.onPrimary,
-                        modifier = Modifier.size(32.dp),
+                        modifier = Modifier.size(24.dp),
                     )
                 }
                 if (!isLive) IconButton(
                     enabled = durationMs > 0,
                     onClick = { touchControls(); player.seekTo((player.currentPosition + 10_000).coerceAtMost(durationMs)) },
                 ) {
-                    Icon(Icons.Filled.Forward10, "Avanzar 10 segundos", tint = MaterialTheme.colorScheme.primary)
+                    Icon(Icons.Filled.Forward10, "Avanzar 10 segundos", tint = Color.White)
                 }
                 if (esEpisodio) IconButton(onClick = { touchControls(); saltarEpisodio(1) }) {
                     Icon(
@@ -1427,9 +1413,9 @@ private fun PlayerProgressControls(
         onValueChangeFinished = onSliderFinished,
         enabled = dur > 0,
         colors = SliderDefaults.colors(
-            thumbColor = MaterialTheme.colorScheme.primary,
-            activeTrackColor = MaterialTheme.colorScheme.primary,
-            inactiveTrackColor = Color.White.copy(alpha = 0.25f),
+            thumbColor = XuperColors.Marfil,
+            activeTrackColor = XuperColors.Telon,
+            inactiveTrackColor = XuperColors.Hairline,
         ),
         track = { estado ->
             PistaConBuffer(
@@ -1444,13 +1430,13 @@ private fun PlayerProgressControls(
         Text(
             formatTime(positionMs()),
             style = MaterialTheme.typography.labelMedium,
-            color = Color.White.copy(alpha = 0.8f),
+            color = XuperColors.TextoSecundario,
         )
         Spacer(Modifier.size(0.dp))
         Text(
             if (dur > 0) formatTime(dur) else "--:--",
             style = MaterialTheme.typography.labelMedium,
-            color = Color.White.copy(alpha = 0.8f),
+            color = XuperColors.TextoSecundario,
             modifier = Modifier.align(Alignment.CenterVertically).padding(start = 8.dp),
         )
     }
@@ -1462,15 +1448,15 @@ private fun PistaConBuffer(
     fraccionBuffer: Float,
     modifier: Modifier = Modifier,
 ) {
-    val primario = MaterialTheme.colorScheme.primary
-    val grisBuffer = Color(0xFFB3B3B3)
-    val pista = Color.White.copy(alpha = 0.22f)
+    val primario = XuperColors.Telon
+    val grisBuffer = XuperColors.HairlineFuerte
+    val pista = XuperColors.Hairline
     val f = fraccionReproducida.coerceIn(0f, 1f)
     val fb = fraccionBuffer.coerceIn(0f, 1f).coerceAtLeast(f)
     Box(
         modifier
-            .height(6.dp)
-            .clip(RoundedCornerShape(3.dp))
+            .height(4.dp)
+            .clip(XuperShapes.Badge)
             .background(pista),
     ) {
         Box(Modifier.fillMaxWidth(fb).fillMaxHeight().background(grisBuffer))
@@ -1510,13 +1496,14 @@ private fun PlayerSettingsDialog(
         onDismissRequest = onDismiss,
         title = { Text("Reproducción") },
         text = {
+            // unslop-anything-ignore unvirtualized-list
             Column(
                 Modifier
                     // El contenido puede no caber en pantallas pequeñas; sin esto el
                     // botón del informe quedaba fuera de la vista y era invisible.
                     .verticalScroll(rememberScrollState())
                     .padding(vertical = 4.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 // Decodificador primero: es la palanca que evita los cuelgues de imagen
                 // del decodificador del fabricante y no debe quedar fuera de la vista.
@@ -1877,25 +1864,26 @@ private fun pistasDeAudio(player: Player, codigos: List<String>): List<PistaAudi
         it.type == androidx.media3.common.C.TRACK_TYPE_AUDIO
     }
     if (grupos.isEmpty()) return emptyList()
-    val repetidos = mutableMapOf<String, Int>()
+    val normalizados = codigos.mapNotNull { com.xuperclean.core.AudioTracks.normalize(it) }
     val lista = ArrayList<PistaAudio>()
     for (grupo in grupos) {
         for (i in 0 until grupo.length) {
             if (!grupo.isTrackSupported(i)) continue
             val formato = grupo.getTrackFormat(i)
             val posicion = lista.size
-            val base = codigos.getOrNull(posicion)
-                ?.let { com.xuperclean.core.AudioTracks.label(it) }
-                ?: formato.language?.let { com.xuperclean.core.AudioTracks.label(it) }
-                ?: formato.label
-                ?: "Pista ${posicion + 1}"
-            val veces = (repetidos[base] ?: 0) + 1
-            repetidos[base] = veces
+            val codigo = normalizados.getOrNull(posicion) ?: com.xuperclean.core.AudioTracks.normalize(formato.language)
+            val ocurrenciasMismoCodigo = normalizados.count { it == codigo && codigo != null }.let { if (it == 0) 1 else it }
+            val ocurrencia = normalizados.take(posicion + 1).count { it == codigo && codigo != null }.let { if (it == 0) 1 else it }
+            val etiqueta = when {
+                codigo != null -> com.xuperclean.core.AudioTracks.labelForTrack(normalizados, posicion, ocurrenciasMismoCodigo, ocurrencia)
+                !formato.label.isNullOrBlank() -> formato.label!!.trim()
+                else -> "Pista ${posicion + 1}"
+            }
             lista += PistaAudio(
                 grupo = grupo.mediaTrackGroup,
                 indice = i,
                 posicion = posicion,
-                etiqueta = if (veces > 1) "$base $veces" else base,
+                etiqueta = etiqueta,
             )
         }
     }

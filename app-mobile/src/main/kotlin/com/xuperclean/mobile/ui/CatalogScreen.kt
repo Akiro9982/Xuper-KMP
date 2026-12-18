@@ -1,25 +1,27 @@
 package com.xuperclean.mobile.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
-import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.MaterialTheme
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -30,19 +32,26 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
+import com.xuperclean.core.fixDisplayText
 import com.xuperclean.core.model.Channel
 import com.xuperclean.core.model.VodAsset
-import com.xuperclean.mobile.data.XuperRepository
+import com.xuperclean.core.ui.UiState
+import com.xuperclean.core.ui.design.XuperChip
+import com.xuperclean.core.ui.design.XuperColors
+import com.xuperclean.core.ui.design.XuperEmptyState
+import com.xuperclean.core.ui.design.XuperPosterCard
+import com.xuperclean.core.ui.design.XuperShapes
+import com.xuperclean.core.ui.design.xuperType
 import com.xuperclean.core.ui.textoErrorAmable
-import com.xuperclean.mobile.ui.common.EmptyState
+import com.xuperclean.mobile.data.XuperRepository
 import com.xuperclean.mobile.ui.common.ErrorState
 import com.xuperclean.mobile.ui.common.LoadingState
-import com.xuperclean.mobile.ui.common.PosterImage
-import com.xuperclean.core.ui.UiState
 import com.xuperclean.mobile.ui.common.rememberAsync
 import com.xuperclean.mobile.ui.player.PlayerPayload
 
@@ -50,6 +59,8 @@ import com.xuperclean.mobile.ui.player.PlayerPayload
 enum class CatalogKind(val title: String, val matches: (VodAsset) -> Boolean) {
     Pelicula("Películas", { it.type == "1" || it.programType.equals("movie", ignoreCase = true) }),
     Series("Series", { it.isSeries }),
+    Kids("Kids", { it.hasAnyTag("family", "kids", "infantil", "cartoon") }),
+    Anime("Anime", { it.hasAnyTag("anime", "animation") }),
 }
 
 /** Compara contra los tags del portal, el único clasificador real del catálogo free. */
@@ -63,9 +74,9 @@ fun CatalogScreen(kind: CatalogKind, onOpenAsset: (VodAsset) -> Unit) {
     // Contador de reintentos: al cambiar, la clave de rememberAsync recarga.
     var intento by remember { mutableIntStateOf(0) }
     when (val state = rememberAsync("catalog-${kind.name}-$intento") {
-        XuperRepository.homeAssets()
+        XuperRepository.catalogAssets()
     }) {
-        is UiState.Loading -> LoadingState(Modifier.fillMaxSize())
+        is UiState.Loading -> LoadingState(Modifier.fillMaxSize(), kind = com.xuperclean.core.ui.design.XuperSkeletonKind.Grid)
         is UiState.Error -> ErrorState(
             mensaje = textoErrorAmable(state.message),
             onReintentar = { intento++ },
@@ -81,50 +92,58 @@ private fun CatalogGrid(kind: CatalogKind, assets: List<VodAsset>, onOpenAsset: 
     if (assetsFiltrados.isEmpty()) {
         Column(Modifier.fillMaxSize()) {
             Header(kind.title)
-            EmptyState("Todavía no hay contenido disponible en esta sección.", Modifier.fillMaxSize())
+            XuperEmptyState(
+                title = "Sin contenido",
+                message = "Todavía no hay títulos disponibles en esta sección.",
+                modifier = Modifier.fillMaxSize(),
+            )
         }
         return
     }
     val gridState = rememberLazyGridState()
-    Column(Modifier.fillMaxSize()) {
-        Header(kind.title)
+    Column(Modifier.fillMaxSize().background(XuperColors.Fondo)) {
+        Header(kind.title, muted = "${assetsFiltrados.size} títulos")
         LazyVerticalGrid(
             state = gridState,
-            columns = GridCells.Fixed(3),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            columns = GridCells.Adaptive(132.dp),
+            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 24.dp),
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+            verticalArrangement = Arrangement.spacedBy(18.dp),
             modifier = Modifier.fillMaxSize(),
         ) {
             items(assetsFiltrados, key = { it.contentId }, contentType = { "poster" }) { asset ->
-                GridCard(asset, onOpenAsset)
+                XuperPosterCard(
+                    asset = asset,
+                    title = asset.name.fixDisplayText(),
+                    onClick = { onOpenAsset(asset) },
+                    modifier = Modifier.fillMaxWidth(),
+                )
             }
         }
     }
 }
 
 @Composable
-internal fun Header(title: String) {
-    Text(
-        text = title,
-        style = MaterialTheme.typography.headlineSmall,
-        color = MaterialTheme.colorScheme.onSurface,
-        modifier = Modifier.padding(start = 16.dp, top = 16.dp, bottom = 12.dp),
-    )
-}
-
-@Composable
-private fun GridCard(asset: VodAsset, onOpenAsset: (VodAsset) -> Unit) {
-    androidx.compose.material3.Card(
-        onClick = { onOpenAsset(asset) },
-        modifier = Modifier
-            .fillMaxWidth()
-            .aspectRatio(16f / 9f),
-        colors = androidx.compose.material3.CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-        ),
+internal fun Header(title: String, muted: String? = null) {
+    val t = xuperType()
+    Row(
+        verticalAlignment = Alignment.Bottom,
+        modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 18.dp, bottom = 16.dp),
     ) {
-        PosterImage(asset = asset, modifier = Modifier.fillMaxSize(), showTitle = true, light = false)
+        Text(
+            text = title,
+            style = t.display,
+            color = XuperColors.Texto,
+        )
+        if (muted != null) {
+            Spacer(Modifier.width(12.dp))
+            Text(
+                text = muted,
+                style = t.meta,
+                color = XuperColors.TextoSecundario,
+                modifier = Modifier.padding(bottom = 4.dp),
+            )
+        }
     }
 }
 
@@ -141,7 +160,7 @@ fun LiveScreen(onOpenChannel: (PlayerPayload) -> Unit) {
         if (id == null) XuperRepository.liveChannels()
         else XuperRepository.liveChannelsPorColumna(id)
     }) {
-        is UiState.Loading -> LoadingState(Modifier.fillMaxSize())
+        is UiState.Loading -> LoadingState(Modifier.fillMaxSize(), kind = com.xuperclean.core.ui.design.XuperSkeletonKind.Channels)
         is UiState.Error -> ErrorState(
             mensaje = textoErrorAmable(state.message),
             onReintentar = { intento++ },
@@ -167,36 +186,40 @@ private fun LiveGrid(
 ) {
     val chipsState = rememberLazyListState()
     val gridState = rememberLazyGridState()
-    Column(Modifier.fillMaxSize()) {
+    Column(Modifier.fillMaxSize().background(XuperColors.Fondo)) {
         val nombreCat = categorias.firstOrNull { it.id == categoria }?.name
-        Header(if (nombreCat == null) "TV en vivo · ${channels.size} canales" else "$nombreCat · ${channels.size}")
+        Header(if (nombreCat == null) "TV en vivo" else nombreCat, muted = "${channels.size} canales")
         LazyRow(
             state = chipsState,
-            contentPadding = PaddingValues(horizontal = 16.dp),
+            contentPadding = PaddingValues(horizontal = 20.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier.padding(bottom = 8.dp),
+            modifier = Modifier.padding(bottom = 14.dp),
         ) {
             item("all", contentType = "chip") {
-                FilterChip(
-                    selected = categoria == null,
-                    onClick = { onCategoria(null) },
-                    label = { Text("Todos") },
-                )
+                XuperChip(label = "Todos", selected = categoria == null, onClick = { onCategoria(null) })
             }
             items(categorias, key = { it.id }, contentType = { "chip" }) { c ->
-                FilterChip(
+                XuperChip(
+                    label = c.name ?: "Categoría",
                     selected = categoria == c.id,
                     onClick = { onCategoria(c.id) },
-                    label = { Text(c.name ?: "Categoría") },
                 )
             }
         }
+        if (channels.isEmpty()) {
+            XuperEmptyState(
+                title = "Sin canales",
+                message = "No hay canales disponibles en esta categoría.",
+                modifier = Modifier.fillMaxSize(),
+            )
+            return@Column
+        }
         LazyVerticalGrid(
             state = gridState,
-            columns = GridCells.Fixed(2),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            columns = GridCells.Adaptive(168.dp),
+            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 24.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
             modifier = Modifier.fillMaxSize(),
         ) {
             items(channels, key = { it.channelCode }, contentType = { "channel" }) { channel ->
@@ -211,47 +234,75 @@ private fun LiveGrid(
 
 @Composable
 private fun ChannelCard(channel: Channel, onClick: () -> Unit) {
-    // Misma idea que la versión de TV: fila compacta con el logo del canal
-    // (posterUrl) a la izquierda. Antes era un bloque vacío de 2.4:1 que
-    // desperdiciaba pantalla y no mostraba ninguna imagen.
-    androidx.compose.material3.Card(
-        onClick = onClick,
-        colors = androidx.compose.material3.CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-        ),
+    val t = xuperType()
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(XuperShapes.Card)
+            .background(XuperColors.SuperficieAlta)
+            .border(1.dp, XuperColors.Hairline, XuperShapes.Card)
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 10.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            val logo = channel.posterUrl
-            if (!logo.isNullOrBlank()) {
-                AsyncImage(
-                    model = logo,
-                    contentDescription = null,
-                    contentScale = ContentScale.Fit,
-                    modifier = Modifier.size(44.dp),
-                )
-            } else {
+        val logo = channel.posterUrl
+        if (!logo.isNullOrBlank()) {
+            AsyncImage(
+                model = logo,
+                contentDescription = null,
+                contentScale = ContentScale.Fit,
+                modifier = Modifier
+                    .size(42.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(XuperColors.SuperficieMax)
+                    .padding(4.dp),
+            )
+        } else {
+            Box(
+                modifier = Modifier
+                    .size(42.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(XuperColors.SuperficieMax),
+                contentAlignment = Alignment.Center,
+            ) {
                 Text(
                     text = channel.channelNumber?.toString() ?: "·",
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(width = 44.dp, height = 44.dp),
-                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                    style = t.titleSmall,
+                    color = XuperColors.TextoSecundario,
                 )
             }
+        }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(
-                text = "${channel.channelNumber ?: "·"}  ${channel.alias ?: channel.name}",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 2,
+                text = channel.alias ?: channel.name ?: "Canal",
+                style = t.titleSmall,
+                color = XuperColors.Texto,
+                maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
             )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = if (channel.channelNumber != null) "Canal ${channel.channelNumber}" else "Canal",
+                    style = t.labelSmall,
+                    color = XuperColors.TextoSecundario,
+                    maxLines = 1,
+                )
+                Spacer(Modifier.width(5.dp))
+                Box(
+                    Modifier
+                        .size(4.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(XuperColors.Telon),
+                )
+                Spacer(Modifier.width(3.dp))
+                Text(
+                    text = "En vivo",
+                    style = t.labelSmall,
+                    color = XuperColors.TelonClaro,
+                    maxLines = 1,
+                )
+            }
         }
     }
 }

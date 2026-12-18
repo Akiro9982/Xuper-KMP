@@ -140,8 +140,21 @@ public class TmdbEnricher(
     private suspend fun enriquecerTemporada(asset: VodAsset, info: TmdbInfo): TmdbInfo {
         if (!info.serie) return info
         val numero = SeriesGrouping.seasonOf(asset)
-        if (info.temporada?.numero == numero && info.temporada.episodios.isNotEmpty()) return info
-        val temporada = runCatching { client.temporada(info.tmdbId, numero) }.getOrNull()
+        val fueraDeRango = info.temporadas?.let { numero > it } == true
+        val fallbackA1 = numero != 1 && (info.temporadas == 1 || fueraDeRango)
+        if (info.temporada?.episodios?.isNotEmpty() == true &&
+            (info.temporada.numero == numero || fallbackA1)
+        ) {
+            return info
+        }
+        var temporada = runCatching { client.temporada(info.tmdbId, numero) }.getOrNull()
+        // El portal a veces numera "temporadas" distinto a TMDB (p. ej. un anime partido en
+        // arcos como T1..T4 en el portal pero con una sola temporada en TMDB). Si la pedida
+        // no existe y TMDB solo tiene una temporada (o el número queda fuera de rango),
+        // usar la temporada 1: los números de episodio suelen coincidir.
+        if ((temporada == null || temporada.episodios.isEmpty()) && fallbackA1) {
+            temporada = runCatching { client.temporada(info.tmdbId, 1) }.getOrNull()
+        }
         val actualizado = info.copy(temporada = temporada ?: info.temporada)
         guardarEntrada(asset.contentId, actualizado)
         return actualizado
