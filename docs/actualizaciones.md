@@ -417,6 +417,15 @@ Cada versión publicada tiene su propia entrada en este archivo y su propio rele
 en GitHub. Las notas detalladas por canal se generan a partir de los mensajes de
 commit; aquí se resume lo realizado en cada lanzamiento.
 
+### v0.3.2 — 2026-12-19
+
+Corrección de las tarjetas de episodios en la versión de escritorio: ahora se muestra la miniatura del episodio y el texto (número, título y sinopsis) queda alineado debajo de la imagen, con el mismo estilo que móvil y TV.
+
+**Escritorio**
+- `EpisodeCard` pasó de un diseño horizontal (imagen a la izquierda con altura no acotada) a un diseño vertical: miniatura arriba con altura fija (120 dp) y texto debajo.
+- Se corrige que la miniatura no se renderizara y que el texto quedara descolocado/cortado.
+- Añadido `TextOverflow.Ellipsis` en título y sinopsis para evitar cortes raros.
+
 ### v0.3.1 — 2026-12-19
 
 Corrección del seguimiento del progreso de episodios y de la detección del siguiente episodio al volver al detalle de una serie.

@@ -36,6 +36,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -510,7 +511,7 @@ private fun EpisodeCard(
         onClick = { onPlay(PlayerPayload.Episode(ep.season, ep.episode)) },
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = if (imagen != null || sinopsis != null) 116.dp else 88.dp),
+            .heightIn(min = if (imagen != null) 200.dp else if (sinopsis != null) 112.dp else 88.dp),
         shape = MaterialTheme.shapes.large,
         colors = CardDefaults.cardColors(containerColor = XuperColors.SuperficieAlta),
         border = if (esSiguiente) {
@@ -519,21 +520,20 @@ private fun EpisodeCard(
             androidx.compose.foundation.BorderStroke(1.dp, XuperColors.Hairline)
         },
     ) {
-        Box(Modifier.fillMaxSize()) {
-            Row(Modifier.fillMaxSize()) {
+        Box(Modifier.fillMaxWidth()) {
+            Column(Modifier.fillMaxWidth()) {
                 if (imagen != null) {
                     ImagenRemote(
                         url = imagen,
-                        modifier = Modifier.width(138.dp).fillMaxHeight(),
+                        modifier = Modifier.fillMaxWidth().height(120.dp),
                         contentDescription = "Captura del episodio $numero",
-                        shape = RoundedCornerShape(topStart = 12.dp, bottomStart = 12.dp, topEnd = 0.dp, bottomEnd = 0.dp),
+                        shape = RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp, bottomStart = 0.dp, bottomEnd = 0.dp),
                     )
                 }
                 Column(
                     Modifier
-                        .fillMaxSize()
-                        .padding(horizontal = if (imagen != null) 12.dp else 16.dp, vertical = 12.dp),
-                    verticalArrangement = Arrangement.Center,
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
                 ) {
                     Text(
                         "Episodio $numero",
@@ -546,6 +546,7 @@ private fun EpisodeCard(
                         style = if (titulo != null) xuperType().titleSmall else xuperType().section,
                         color = XuperColors.Texto,
                         maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                     if (sinopsis != null) {
                         Spacer(Modifier.height(2.dp))
@@ -554,6 +555,7 @@ private fun EpisodeCard(
                             style = xuperType().labelSmall,
                             color = XuperColors.TextoSecundario,
                             maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                 }
