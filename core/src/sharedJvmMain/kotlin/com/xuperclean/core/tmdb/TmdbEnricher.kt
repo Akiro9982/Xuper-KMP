@@ -185,11 +185,40 @@ public class TmdbEnricher(
                     if (anio != null) client.buscar(consulta, serie, null) else emptyList()
                 }
             }
-            val mejor = elegir(candidatos, consulta, anio) ?: continue
-            val detalle = if (serie) client.serie(mejor.id) else client.pelicula(mejor.id)
+            // Un título alternativo exacto (romaji del portal) gana a una coincidencia
+            // parcial por nombre de otro candidato; `elegir` solo desempata si no hay.
+            val exacto = elegir(candidatos, consulta, anio)?.takeIf { puntaje(it, SeriesGrouping.normalize(consulta), anio) >= 100 }
+            val elegido = exacto
+                ?: (if (serie) elegirPorTituloAlternativo(candidatos, consulta) else null)
+                ?: elegir(candidatos, consulta, anio)
                 ?: continue
-            memoriaBusqueda(clave, mejor.id, mejor.nombre)
+            val detalle = if (serie) client.serie(elegido.id) else client.pelicula(elegido.id)
+                ?: continue
+            memoriaBusqueda(clave, elegido.id, elegido.nombre)
             return detalle
+        }
+        return null
+    }
+
+    /**
+     * Fallback para series cuyo título del portal no aparece ni en `name` ni en
+     * `original_name` de TMDB (el original_name llega traducido o en japonés): se
+     * comparan los títulos alternativos del candidato (`/tv/{id}/alternative_titles`),
+     * que suelen traer el romaji del portal (`Ijiranaide, Nagatoro-san`).
+     *
+     * Exige coincidencia **exacta** normalizada para no aceptar fichas ajenas; el año
+     * no cuenta porque TMDB data la serie por su primera temporada y el portal puede
+     * publicar una temporada posterior de la misma serie.
+     */
+    public suspend fun elegirPorTituloAlternativo(
+        candidatos: List<CandidatoTmdb>,
+        consulta: String,
+    ): CandidatoTmdb? {
+        val objetivo = SeriesGrouping.normalize(consulta)
+        if (objetivo.length < 4) return null
+        for (c in candidatos) {
+            val alternativos = runCatching { client.titulosAlternativos(c.id) }.getOrDefault(emptyList())
+            if (alternativos.any { SeriesGrouping.normalize(it) == objetivo }) return c
         }
         return null
     }

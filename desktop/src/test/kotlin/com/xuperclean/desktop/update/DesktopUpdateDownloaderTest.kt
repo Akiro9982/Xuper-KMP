@@ -11,10 +11,12 @@ import kotlin.test.assertTrue
  *
  * Cubre los fallos que provocaban que la actualización no se aplicara:
  *  - el comando de lanzamiento no debe llevar comillas manuales (Java las escapaba y
- *    `start` abría una consola vacía),
+ *    `start` abría una consola vacía) y debe ejecutar el .cmd con `cmd /c` (con `start`
+ *    directo, Windows abre `cmd /K` y la ventana queda abierta al terminar),
  *  - la espera al cierre de Xuper no debe usar coincidencia por subcadena,
  *  - el MSI y el script deben vivir fuera de la carpeta de instalación,
- *  - el script debe reintentar, tratar 3010 como éxito y cerrarse.
+ *  - el script debe reintentar, tratar 3010 como éxito, borrarse sin romper el
+ *    archivo por lotes en curso y cerrarse con el código del instalador.
  */
 class DesktopUpdateDownloaderTest {
 
@@ -30,7 +32,7 @@ class DesktopUpdateDownloaderTest {
     fun `el comando de lanzamiento no lleva comillas manuales`() {
         val comando = downloader.comandoDeLanzamiento(Paths.get("C:\\ruta con espacios\\install-update.cmd"))
 
-        assertEquals(listOf("cmd.exe", "/c", "start", "", "/min"), comando.dropLast(1))
+        assertEquals(listOf("cmd.exe", "/c", "start", "", "/min", "cmd", "/c"), comando.dropLast(1))
         assertFalse(comando.last().contains('"'), "la ruta va sin comillas: ${comando.last()}")
         assertTrue(comando.last().endsWith("install-update.cmd"))
     }
@@ -66,12 +68,16 @@ class DesktopUpdateDownloaderTest {
     fun `el script relanza la app, se borra y cierra la consola`() {
         val lineas = script.lines()
         val relanzar = lineas.indexOfFirst { it.startsWith("if exist \"%EXE%\" start \"\" \"%EXE%\"") }
-        val borrar = lineas.indexOfFirst { it.startsWith("del \"%~f0\"") }
-        val salir = lineas.indexOfFirst { it.trim() == "exit /b" }
+        val borrar = lineas.indexOfFirst { it.startsWith("start \"\" /b cmd /c \"") && it.contains("del \"%~f0\"") }
+        val salir = lineas.indexOfFirst { it.trim() == "exit /b %CODIGO%" }
 
         assertTrue(relanzar >= 0, "debe volver a abrir Xuper")
-        assertTrue(borrar > relanzar, "debe borrarse después de relanzar")
-        assertTrue(salir > borrar, "debe cerrar la consola al terminar")
+        assertTrue(borrar > relanzar, "debe borrarse (desde otro proceso) después de relanzar")
+        assertTrue(salir > borrar, "debe salir con el código del instalador al terminar")
+        assertFalse(
+            lineas.any { it.trim().startsWith("del \"%~f0\"") },
+            "no puede borrarse en su propia línea: cmd daría «No se ha encontrado el archivo por lotes»",
+        )
     }
 
     @Test

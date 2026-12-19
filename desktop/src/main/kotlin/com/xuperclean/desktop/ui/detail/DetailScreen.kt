@@ -507,11 +507,21 @@ private fun EpisodeCard(
     val imagen = enriquecido?.imagenUrl?.takeIf { it.isNotBlank() }
     val visto = WatchHistory.isWatched(progreso)
     val fraccion = progreso?.fraction?.toFloat()?.coerceIn(0f, 1f) ?: 0f
+    // Altura mínima según lo que traiga la tarjeta: con captura 16:9 (120dp) + texto,
+    // con sinopsis, o solo texto. Sin datos (ni captura ni título del portal) se
+    // mantiene una tarjeta de respaldo con número y etiqueta, nunca un hueco vacío.
+    val altoMinimo = when {
+        imagen != null && sinopsis != null -> 236.dp
+        imagen != null -> 204.dp
+        sinopsis != null -> 112.dp
+        titulo != null -> 96.dp
+        else -> 88.dp
+    }
     Card(
         onClick = { onPlay(PlayerPayload.Episode(ep.season, ep.episode)) },
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = if (imagen != null) 200.dp else if (sinopsis != null) 112.dp else 88.dp),
+            .heightIn(min = altoMinimo),
         shape = MaterialTheme.shapes.large,
         colors = CardDefaults.cardColors(containerColor = XuperColors.SuperficieAlta),
         border = if (esSiguiente) {
@@ -530,10 +540,14 @@ private fun EpisodeCard(
                         shape = RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp, bottomStart = 0.dp, bottomEnd = 0.dp),
                     )
                 }
+                // Como en móvil/TV: captura arriba y, debajo, etiqueta, título y sinopsis.
+                // Si TMDB no trae título (o no hay match), se muestra el respaldo del
+                // portal (`tituloLimpio`) o el número grande, para que la tarjeta no
+                // parezca vacía cuando el portal entrega nombres crudos (`Serie T1_n`).
                 Column(
                     Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                        .padding(start = 12.dp, end = 12.dp, top = if (titulo != null) 8.dp else 10.dp, bottom = 8.dp),
                 ) {
                     Text(
                         "Episodio $numero",
@@ -541,20 +555,30 @@ private fun EpisodeCard(
                         color = XuperColors.TextoApagado,
                         maxLines = 1,
                     )
-                    Text(
-                        titulo ?: numero.toString(),
-                        style = if (titulo != null) xuperType().titleSmall else xuperType().section,
-                        color = XuperColors.Texto,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                    if (titulo != null) {
+                        Text(
+                            titulo,
+                            style = xuperType().titleSmall,
+                            color = XuperColors.Texto,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    } else {
+                        // Respaldo sin título del portal ni TMDB: el número en grande.
+                        Text(
+                            numero.toString(),
+                            style = xuperType().section,
+                            color = XuperColors.Texto,
+                            maxLines = 1,
+                        )
+                    }
                     if (sinopsis != null) {
                         Spacer(Modifier.height(2.dp))
                         Text(
                             sinopsis,
                             style = xuperType().labelSmall,
                             color = XuperColors.TextoSecundario,
-                            maxLines = 2,
+                            maxLines = if (imagen != null) 2 else 3,
                             overflow = TextOverflow.Ellipsis,
                         )
                     }

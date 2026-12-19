@@ -226,10 +226,14 @@ tasks.register<JavaExec>("uiShot") {
     val shotOut = providers.gradleProperty("shotOut").orNull
     val shotWait = providers.gradleProperty("shotWait").orNull
     val shotScreen = providers.gradleProperty("shotScreen").orNull
+    val shotFind = providers.gradleProperty("shotFind").orNull
+    val shotSeason = providers.gradleProperty("shotSeason").orNull
     args("--shot")
     if (shotOut != null) args("--out=$shotOut")
     if (shotWait != null) args("--wait=$shotWait")
     if (shotScreen != null) args("--screen=$shotScreen")
+    if (shotFind != null) args("--find=$shotFind")
+    if (shotSeason != null) args("--season=$shotSeason")
 }
 
 tasks.register<JavaExec>("liveInfo") {

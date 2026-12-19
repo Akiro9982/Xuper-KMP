@@ -256,9 +256,9 @@ private fun ejecutar() {
         comando.joinToString(" | "),
     )
     comprobar(
-        comando.take(5) == listOf("cmd.exe", "/c", "start", "", "/min"),
-        "el script se abre en consola propia y minimizada",
-        comando.take(5).joinToString(" "),
+        comando.take(6) == listOf("cmd.exe", "/c", "start", "", "/min", "cmd"),
+        "el script se abre en consola propia y minimizada y se ejecuta con cmd /c",
+        comando.take(6).joinToString(" "),
     )
 
     // --- 2) script completo: espera al PID, «instala», relanza y se borra
@@ -312,6 +312,10 @@ private fun ejecutar() {
         esperar({ !script.isFile }, 10_000),
         "el script se borra a sí mismo (no queda nada ejecutándose)",
         "script existe=${script.isFile}",
+    )
+    comprobar(
+        !hayConsolaCon(script.name),
+        "no queda ninguna consola abierta tras terminar el script",
     )
     comprobar(
         log.isFile && log.readText(Charsets.UTF_8).contains("instalado"),

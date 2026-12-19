@@ -147,6 +147,19 @@ public class TmdbClient(
     }.getOrNull()
 
     /**
+     * Títulos alternativos de una serie (`/tv/{id}/alternative_titles`): incluye los
+     * nombres originales (p. ej. romaji `Ijiranaide, Nagatoro-san`) que no salen en
+     * `name`/`original_name`, que TMDB traduce o guarda en otro idioma. Best-effort.
+     */
+    public suspend fun titulosAlternativos(idSerie: Int): List<String> = runCatching {
+        val json = get("/tv/$idSerie/alternative_titles", mutableMapOf()) ?: return emptyList()
+        (json["results"] as? JsonArray ?: JsonArray(emptyList()))
+            .mapNotNull { it as? JsonObject }
+            .mapNotNull { it.campo("title")?.trim()?.takeIf { t -> t.isNotEmpty() } }
+            .distinct()
+    }.getOrDefault(emptyList())
+
+    /**
      * Temporada completa con sus episodios (nombre, sinopsis, captura, fecha y nota).
      * Las especiales (season 0) suelen traerse sin episodios reales: se conservan tal
      * cual y la ficha decide.

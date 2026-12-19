@@ -228,6 +228,79 @@ class TmdbEnricherTest {
         assertEquals("Breaking Bad", igual.tituloVisible("Breaking Bad"))
     }
 
+    @Test
+    fun serie_con_titulo_solo_en_alternativos_y_anio_distinto() = runTest {
+        // Caso Nagatoro: TMDB solo trae el nombre en inglés mayúsculas y el
+        // original_name en japonés; el romaji del portal («Ijiranaide, Nagatoro-san»)
+        // está en alternative_titles. La T2 del portal es de 2023 y TMDB data la
+        // serie en 2021: el fallback no depende del año.
+        val rutas = mutableMapOf(
+            "/search/tv" to """
+                {"results":[{"id":105556,"name":"DON'T TOY WITH ME, MISS NAGATORO",
+                  "original_name":"イジらないで、長瀞さん","first_air_date":"2021-04-11"}],"total_results":1}
+            """.trimIndent(),
+            "/tv/105556/alternative_titles" to """
+                {"id":105556,"results":[
+                  {"iso_3166_1":"ES","title":"No juegues conmigo, señorita Nagatoro","type":""},
+                  {"iso_3166_1":"JP","title":"Ijiranaide, Nagatoro-san","type":""},
+                  {"iso_3166_1":"JP","title":"Ijiranaide, Nagatoro-san 2nd Attack","type":""}
+                ]}
+            """.trimIndent(),
+            "/tv/105556" to """
+                {"id":105556,"name":"DON'T TOY WITH ME, MISS NAGATORO","original_name":"イジらないで、長瀞さん",
+                 "first_air_date":"2021-04-11","overview":"Una estudiante se burla de su compañero.",
+                 "vote_average":8.2,"number_of_seasons":2,"genres":[],
+                 "poster_path":"/p.jpg","backdrop_path":"/b.jpg"}
+            """.trimIndent(),
+            "/tv/105556/season/1" to """
+                {"name":"Temporada 1","overview":"","poster_path":null,
+                 "episodes":[{"episode_number":1,"name":"Eres un poco... / ¿No vas a enfadarte?",
+                   "overview":"Primer episodio.","still_path":"/s1.jpg"}]}
+            """.trimIndent(),
+            "/tv/105556/season/2" to """
+                {"name":"Temporada 2","overview":"","poster_path":null,
+                 "episodes":[{"episode_number":1,"name":"Si tú y yo somos íntimos~",
+                   "overview":"Segunda temporada.","still_path":"/s2.jpg"}]}
+            """.trimIndent(),
+        )
+        val http = FakeHttp(rutas)
+        val enricher = TmdbEnricher(TmdbClient(http, TmdbCredentials("k")), MemoriaStore())
+
+        val t2 = asset("nag-t2", "Ijiranaide,Nagatoro-san T2", "Ijiranaide, Nagatoro-san S2", "0", release = "2023-01-01")
+        val info = enricher.enrich(t2)
+        assertNotNull(info)
+        assertEquals(105556, info.tmdbId)
+        val temporada = assertNotNull(info.temporada)
+        assertEquals(2, temporada.numero)
+        assertEquals("Si tú y yo somos íntimos~", temporada.episodios.single().titulo)
+        assertEquals("https://image.tmdb.org/t/p/w300/s2.jpg", temporada.episodios.single().imagenUrl)
+
+        // Un título alternativo que no coincide exacto no acepta la ficha.
+        val otra = asset("xyz", "Otra Serie Distinta T1", null, "0")
+        assertNull(enricher.enrich(otra))
+    }
+
+    @Test
+    fun fallback_alternativos_exige_coincidencia_exacta() = runTest {
+        val rutas = mutableMapOf(
+            "/tv/105556/alternative_titles" to """
+                {"id":105556,"results":[
+                  {"iso_3166_1":"JP","title":"Ijiranaide, Nagatoro-san"},
+                  {"iso_3166_1":"JP","title":"Ijiranaide, Nagatoro-san 2nd Attack"}
+                ]}
+            """.trimIndent(),
+        )
+        val enricher = TmdbEnricher(TmdbClient(FakeHttp(rutas), TmdbCredentials("k")), null)
+        val candidato = com.xuperclean.core.tmdb.CandidatoTmdb(105556, "DON'T TOY WITH ME, MISS NAGATORO", "イジらないで、長瀞さん", 2021)
+        // T1: el rótulo del portal con el espacio tras la coma normaliza igual.
+        assertEquals(105556, enricher.elegirPorTituloAlternativo(listOf(candidato), "Ijiranaide,Nagatoro-san")!!.id)
+        // La T2 del portal coincide con el alternativo completo.
+        assertEquals(105556, enricher.elegirPorTituloAlternativo(listOf(candidato), "Ijiranaide, Nagatoro-san 2nd Attack")!!.id)
+        // Parcial: no basta con parecerse.
+        assertNull(enricher.elegirPorTituloAlternativo(listOf(candidato), "Ijiranaide"))
+        assertNull(enricher.elegirPorTituloAlternativo(listOf(candidato), "Nagatoro"))
+    }
+
     private fun assertFalseHabilitado(creds: TmdbCredentials?) {
         assertTrue(creds == null || !creds.habilitado)
     }

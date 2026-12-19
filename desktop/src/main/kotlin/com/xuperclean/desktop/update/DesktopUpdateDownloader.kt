@@ -149,9 +149,14 @@ class DesktopUpdateDownloader(
      * de comandos. Es la forma canónica y evita ambigüedades con rutas que llevan
      * espacios o comillas (el comando anterior también funcionaba, pero su corrección
      * no era el fallo: el problema era lanzar el instalador al descargar).
+     *
+     * El script se ejecuta con `cmd /c` dentro de la ventana minimizada. Con `start`
+     * directo sobre un .cmd, Windows abre `cmd /K`: la ventana queda abierta al
+     * terminar y, como el script se borra a sí mismo, muestra «No se ha encontrado
+     * el archivo por lotes».
      */
     internal fun comandoDeLanzamiento(script: Path): List<String> =
-        listOf("cmd.exe", "/c", "start", "", "/min", script.toAbsolutePath().toString())
+        listOf("cmd.exe", "/c", "start", "", "/min", "cmd", "/c", script.toAbsolutePath().toString())
 
     /** Lanza el .cmd en su propia consola minimizada (sobrevive al cierre de la app). */
     internal fun lanzarScript(script: Path): Boolean = runCatching {
@@ -192,7 +197,9 @@ class DesktopUpdateDownloader(
      * - Instala con msiexec /passive y reintenta una vez si falla por un error
      *   transitorio (archivos aún en uso, otra instalación en curso).
      * - Trata 3010 (reinicio requerido) como éxito.
-     * - Vuelve a abrir Xuper y se borra a sí mismo.
+     * - Vuelve a abrir Xuper, se borra a sí mismo desde un proceso aparte (borrar el
+     *   archivo en ejecución hace que cmd muestre «No se ha encontrado el archivo por
+     *   lotes») y sale con el código del instalador.
      */
     internal fun scriptDeInstalacion(pid: Long, msi: Path, exe: Path, log: Path): String =
         listOf(
@@ -225,8 +232,8 @@ class DesktopUpdateDownloader(
             "set \"CODIGO=%ERRORLEVEL%\"",
             "> \"%LOG%.codigo\" echo %CODIGO%",
             "if exist \"%EXE%\" start \"\" \"%EXE%\"",
-            "del \"%~f0\" >NUL 2>&1",
-            "exit /b",
+            "start \"\" /b cmd /c \"ping -n 3 127.0.0.1 >NUL & del \"%~f0\" >NUL 2>&1\"",
+            "exit /b %CODIGO%",
         ).joinToString("\r\n", postfix = "\r\n")
 
     private fun ByteArray.toHex(): String = joinToString("") { byte ->

@@ -66,6 +66,8 @@ fun main(args: Array<String>) {
     val report = args.firstOrNull { it.startsWith("--report=") }?.substringAfter('=')?.let(::File)
     val espera = args.firstOrNull { it.startsWith("--wait=") }?.substringAfter('=')?.toLongOrNull() ?: 9000L
     val pantalla = args.firstOrNull { it.startsWith("--screen=") }?.substringAfter('=') ?: "inicio"
+    val busqueda = args.firstOrNull { it.startsWith("--find=") }?.substringAfter('=')?.takeIf { it.isNotBlank() }
+    val temporada = args.firstOrNull { it.startsWith("--season=") }?.substringAfter('=')?.toIntOrNull()
     val informe = StringBuilder()
     fun linea(t: String) { println(t); informe.appendLine(t) }
 
@@ -84,7 +86,7 @@ fun main(args: Array<String>) {
                     "buscar" -> Caja { SearchScreen(onOpenAsset = {}) }
                     "ajustes" -> Caja { SettingsScreen(onExit = { exitApplication() }) }
                     "live" -> Caja { LiveScreen(onOpenChannel = {}) }
-                    "detalle" -> Caja { DetalleProbe(onExit = { exitApplication() }) }
+                    "detalle" -> Caja { DetalleProbe(busqueda, temporada, onExit = { exitApplication() }) }
                     "player" -> JugadorProbe(window, estado, espera) { exitApplication() }
                     // Esqueletos de carga reales de cada pantalla (sin datos).
                     "sk-inicio" -> Caja { LoadingState(Modifier.fillMaxSize()) }
@@ -161,14 +163,30 @@ private fun JugadorProbe(
     }
 }
 
-/** Ficha de la primera serie del catálogo real, para capturar Detalle con datos. */
+/**
+ * Ficha de la primera serie del catálogo real, para capturar Detalle con datos.
+ * Con `--find=<texto>` abre la primera serie de la búsqueda del portal que coincida
+ * (p. ej. `--find=nagatoro`), para validar una serie concreta.
+ */
 @Composable
-private fun DetalleProbe(onExit: () -> Unit) {
+private fun DetalleProbe(busqueda: String?, temporada: Int?, onExit: () -> Unit) {
     var asset by remember { mutableStateOf<VodAsset?>(null) }
     LaunchedEffect(Unit) {
         asset = runCatching {
-            val lista = XuperRepository.catalogAssets()
-            lista.firstOrNull { it.isSeries } ?: lista.firstOrNull()
+            if (busqueda != null) {
+                val serie = XuperRepository.search(busqueda, pageNum = 1, pageSize = 50).searchItemList
+                    .flatMap { it.itemList }
+                    .map { it.toVodAsset() }
+                    .firstOrNull { it.isSeries }
+                if (serie != null && temporada != null) {
+                    XuperRepository.seasonsFor(serie).firstOrNull { it.number == temporada }?.asset ?: serie
+                } else {
+                    serie
+                }
+            } else {
+                val lista = XuperRepository.catalogAssets()
+                lista.firstOrNull { it.isSeries } ?: lista.firstOrNull()
+            }
         }.getOrNull()
     }
     val actual = asset
