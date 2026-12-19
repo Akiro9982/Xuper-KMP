@@ -155,8 +155,12 @@ public object WatchHistory {
      * original, porque el portal publica la misma serie con y sin doblar.
      */
     private fun mismaFicha(a: WatchProgress, b: WatchProgress): Boolean {
-        val clavesA = listOfNotNull(a.clave, a.aliasKey)
-        val clavesB = listOfNotNull(b.clave, b.aliasKey)
+        // Las claves se comparan normalizadas: el nombre base ya no conserva
+        // puntuación (SeriesGrouping.normalize), pero aliasKey puede llegar con
+        // puntos/espacios distintos, así que ambos lados pasan por la misma
+        // normalización para no perder la coincidencia.
+        val clavesA = listOfNotNull(a.clave, a.aliasKey).map(SeriesGrouping::normalize)
+        val clavesB = listOfNotNull(b.clave, b.aliasKey).map(SeriesGrouping::normalize)
         return clavesA.any { it.isNotEmpty() && it in clavesB }
     }
 
@@ -196,8 +200,35 @@ public object WatchHistory {
      * (uno empezado a medias cuenta como siguiente: es el que hay que retomar).
      * `null` si están todos vistos o la lista está vacía.
      */
+    /**
+     * Id del «siguiente episodio» a ofrecer en la ficha.
+     *
+     * - Si hay un episodio empezado a medias, se retoma ese.
+     * - Si no, se avanza al episodio que sigue al último visto en el orden de la
+     *   lista (por índice), aunque los anteriores no se hayan visto: ver el 7 sin
+     *   haber visto el 1 propone el 8, no reinicia al 1.
+     * - Sin historial (o lista vacía) se ofrece el primero.
+     * - Si todos están vistos, devuelve null (la app decide si reinicia).
+     */
     public fun siguienteSinVer(
         episodeIds: List<String>,
         progreso: Map<String, WatchProgress>,
-    ): String? = episodeIds.firstOrNull { !isWatched(progreso[it]) }
+    ): String? {
+        if (episodeIds.isEmpty()) return null
+        // Episodio a medias: retomarlo antes de avanzar.
+        episodeIds.forEach { id ->
+            val p = progreso[id]
+            if (p != null && !isWatched(p)) return id
+        }
+        // Último visto por posición en la lista: avanzar al siguiente índice.
+        val indicesVistos = episodeIds.mapIndexedNotNull { index, id ->
+            if (isWatched(progreso[id])) index else null
+        }
+        if (indicesVistos.isNotEmpty()) {
+            val ultimo = indicesVistos.maxOrNull()!!
+            if (ultimo + 1 < episodeIds.size) return episodeIds[ultimo + 1]
+            return null
+        }
+        return episodeIds.firstOrNull()
+    }
 }

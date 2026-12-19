@@ -296,11 +296,14 @@ private fun DetailContent(
     val filasEp = remember(episodios, columnasEp) { episodios.chunked(columnasEp) }
     // Progreso por episodio en una sola lectura del historial (sin releer por tarjeta):
     // alimenta la barrita de avance, la marca de visto y el «siguiente episodio».
-    val progresoEps = remember(episodios) {
+    val progresoEps = remember(episodios, WatchStore.version) {
         if (isSeries) WatchStore.porEpisodio() else emptyMap()
     }
     val siguienteId = remember(episodios, progresoEps) {
         WatchHistory.siguienteSinVer(episodios.map { it.episode.contentId }, progresoEps)
+    }
+    val siguienteEpisodio = remember(episodios, siguienteId) {
+        episodios.firstOrNull { it.episode.contentId == siguienteId } ?: episodios.firstOrNull()
     }
     val chipColors = tvChipColors()
     // Scroll guardable (vuelve a la misma posición al volver del reproductor) y foco
@@ -373,7 +376,7 @@ private fun DetailContent(
                     MetaLine(asset, tmdb)
                     Spacer(Modifier.height(16.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        val primero = episodios.firstOrNull()
+                        val primero = siguienteEpisodio
                         Button(
                             modifier = Modifier.focusRequester(playFocus),
                             colors = ButtonDefaults.colors(

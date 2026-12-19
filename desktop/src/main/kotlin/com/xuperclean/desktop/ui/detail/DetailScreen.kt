@@ -278,13 +278,16 @@ private fun DetailContent(
         )
     }
     // Progreso por episodio en una sola lectura del historial: avance, «visto» y «siguiente».
-    val progresoEps = remember(episodios) {
+    val progresoEps = remember(episodios, DesktopWatchStore.version) {
         if (isSeries) DesktopWatchStore.porEpisodio() else emptyMap()
     }
     // Capturas, títulos y sinopsis de episodios por número (TMDB).
     val episodiosTmdb = remember(tmdb) { TmdbEpisodeMap.from(tmdb) }
     val siguienteId = remember(episodios, progresoEps) {
         WatchHistory.siguienteSinVer(episodios.map { it.episode.contentId }, progresoEps)
+    }
+    val siguienteEpisodio = remember(episodios, siguienteId) {
+        episodios.firstOrNull { it.episode.contentId == siguienteId } ?: episodios.firstOrNull()
     }
     // Scroll guardable: volver del reproductor devuelve a la misma posición.
     val listState = rememberLazyListState()
@@ -332,7 +335,7 @@ private fun DetailContent(
                     Spacer(Modifier.height(8.dp))
                     MetaLine(asset, tmdb)
                     Spacer(Modifier.height(14.dp))
-                    val primero = episodios.firstOrNull()
+                    val primero = siguienteEpisodio
                     XuperButton(
                         text = if (isSeries) {
                             "Reproducir T${temporadaActual ?: 1} · E${primero?.episode?.seriesNumber ?: 1}"

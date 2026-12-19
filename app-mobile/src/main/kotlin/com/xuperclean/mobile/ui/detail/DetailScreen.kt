@@ -306,11 +306,14 @@ private fun DetailContent(
     val altoFilaEp = if (conTmdb) 176.dp else 92.dp
     val anchoTarjeta = if (conTmdb) 164.dp else 118.dp
     // Progreso por episodio en una sola lectura del historial: avance, Â«vistoÂ» y Â«siguienteÂ».
-    val progresoEps = remember(episodios) {
+    val progresoEps = remember(episodios, WatchStore.version) {
         if (isSeries) WatchStore.porEpisodio() else emptyMap()
     }
     val siguienteId = remember(episodios, progresoEps) {
         WatchHistory.siguienteSinVer(episodios.map { it.episode.contentId }, progresoEps)
+    }
+    val siguienteEpisodio = remember(episodios, siguienteId) {
+        episodios.firstOrNull { it.episode.contentId == siguienteId } ?: episodios.firstOrNull()
     }
     // Scroll guardable: volver del reproductor devuelve a la misma posiciÃ³n.
     val listState = rememberLazyListState()
@@ -351,7 +354,7 @@ private fun DetailContent(
                         overflow = TextOverflow.Ellipsis,
                     )
                     MetaLine(asset, tmdb)
-                    val primero = episodios.firstOrNull()
+                    val primero = siguienteEpisodio
                     XuperButton(
                         text = if (isSeries) {
                             "Reproducir T${temporadaActual ?: 1} · E${primero?.episode?.seriesNumber ?: 1}"

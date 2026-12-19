@@ -2,11 +2,17 @@ package com.xuperclean.tv.data
 
 import android.content.Context
 import android.content.SharedPreferences
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import com.xuperclean.core.WatchHistory
 import com.xuperclean.core.WatchProgress
 
 /** Historial de "Continuar viendo" local del televisor (#8). */
 object WatchStore {
+
+    /** Versión observable del historial: sube al guardar/borrar para refrescar la UI. */
+    var version by mutableStateOf(0)
 
     private const val PREFS = "xuper-watch"
     private const val KEY = "continue_watching"
@@ -38,6 +44,7 @@ object WatchStore {
         val p = prefs ?: return
         val lista = WatchHistory.upsert(leer(), progress)
         p.edit().putString(KEY, WatchHistory.encode(lista)).apply()
+        version++
     }
 
     /** Borra la entrada de la serie (por su clave) o de la película (por id). */
@@ -45,6 +52,7 @@ object WatchStore {
         val p = prefs ?: return
         val lista = WatchHistory.remove(leer(), clave)
         p.edit().putString(KEY, WatchHistory.encode(lista)).apply()
+        version++
     }
 
     fun find(assetId: String): WatchProgress? = WatchHistory.find(leer(), assetId)

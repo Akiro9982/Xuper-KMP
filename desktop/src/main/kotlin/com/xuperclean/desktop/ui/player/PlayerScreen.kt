@@ -267,7 +267,7 @@ fun PlayerScreen(
         if (com.xuperclean.core.WatchProgress.isResumable(posMs, durMs)) {
             com.xuperclean.desktop.data.DesktopWatchStore.save(p)
         } else if (posMs.toDouble() / durMs >= 0.95) {
-            com.xuperclean.desktop.data.DesktopWatchStore.remove(p.clave)
+            com.xuperclean.desktop.data.DesktopWatchStore.save(p)
         }
     }
 

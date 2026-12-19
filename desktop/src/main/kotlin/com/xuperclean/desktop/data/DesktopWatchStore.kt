@@ -1,5 +1,8 @@
 package com.xuperclean.desktop.data
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import com.xuperclean.core.WatchHistory
 import com.xuperclean.core.WatchProgress
 import java.util.prefs.Preferences
@@ -11,6 +14,9 @@ import java.util.prefs.Preferences
  * propios ni permisos, y sobrevive a actualizaciones de la app.
  */
 object DesktopWatchStore {
+
+    /** Versión observable del historial: sube al guardar/borrar para refrescar la UI. */
+    var version by mutableStateOf(0)
 
     private val prefs: Preferences =
         Preferences.userRoot().node("com/xuperclean/desktop")
@@ -25,6 +31,7 @@ object DesktopWatchStore {
         val lista = WatchHistory.upsert(all(), progress)
         prefs.put(KEY, WatchHistory.encode(lista))
         runCatching { prefs.flush() }
+        version++
     }
 
     /** Borra la entrada de la serie (por su clave) o de la película (por id). */
@@ -32,6 +39,7 @@ object DesktopWatchStore {
         val lista = WatchHistory.remove(all(), clave)
         prefs.put(KEY, WatchHistory.encode(lista))
         runCatching { prefs.flush() }
+        version++
     }
 
     fun find(assetId: String): WatchProgress? = WatchHistory.find(all(), assetId)

@@ -323,7 +323,9 @@ fun PlayerScreen(
         if (com.xuperclean.core.WatchProgress.isResumable(posMs, durMs)) {
             com.xuperclean.mobile.data.WatchStore.save(p)
         } else if (posMs.toDouble() / durMs >= 0.95) {
-            com.xuperclean.mobile.data.WatchStore.remove(p.clave)
+            // El episodio ya se vio completo: se guarda como visto (fracción >= 0.95)
+            // para que la ficha proponga el siguiente, en vez de borrar el progreso.
+            com.xuperclean.mobile.data.WatchStore.save(p)
         }
     }
     var alternativas by remember(payload) {

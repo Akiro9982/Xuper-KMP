@@ -145,4 +145,29 @@ class Fase4ComunTest {
         assertEquals(-1, indiceEpisodio(serie, "no-existe", 9, 9))
         assertEquals(-1, indiceEpisodio(emptyList(), "x", 1, 1))
     }
+
+    @Test
+    fun siguienteSinVerAvanzaTrasEpisodioAdelantado() {
+        val ids = listOf("e1", "e2", "e3", "e4", "e5", "e6", "e7", "e8")
+        // Solo se vio el 7 completo: debe proponer el 8, no volver al 1.
+        val mapa = WatchHistory.episodeProgress(listOf(progreso("e7", 1.0)))
+        assertEquals("e8", WatchHistory.siguienteSinVer(ids, mapa))
+    }
+
+    @Test
+    fun siguienteSinVerNoReiniciaAlPrimeroSiNoSeVieronLosAnteriores() {
+        val ids = listOf("e1", "e2", "e3", "e4", "e5", "e6", "e7")
+        val mapa = WatchHistory.episodeProgress(listOf(progreso("e7", 1.0)))
+        // No hay e8: null (la app decide si reinicia), pero nunca e1.
+        assertNull(WatchHistory.siguienteSinVer(ids, mapa))
+    }
+
+    @Test
+    fun siguienteSinVerRetomaEpisodioAMediasAntesDeAvanzar() {
+        val ids = listOf("e1", "e2", "e3")
+        val mapa = WatchHistory.episodeProgress(
+            listOf(progreso("e1", 1.0), progreso("e2", 0.5)),
+        )
+        assertEquals("e2", WatchHistory.siguienteSinVer(ids, mapa))
+    }
 }

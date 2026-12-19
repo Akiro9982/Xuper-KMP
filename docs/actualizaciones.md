@@ -417,6 +417,30 @@ Cada versión publicada tiene su propia entrada en este archivo y su propio rele
 en GitHub. Las notas detalladas por canal se generan a partir de los mensajes de
 commit; aquí se resume lo realizado en cada lanzamiento.
 
+### v0.3.1 — 2026-12-19
+
+Corrección del seguimiento del progreso de episodios y de la detección del siguiente episodio al volver al detalle de una serie.
+
+**Compartido (core)**
+- `WatchProgress.mismaFicha()` ahora normaliza ambas claves con `SeriesGrouping.normalize()`, de modo que "Star vs. the Forces of Evil" y "Star vs the Forces of Evil" se consideran la misma ficha.
+- `WatchProgress.siguienteSinVer()` avanza al episodio siguiente al último visto: retoma el episodio a medias; si no, devuelve el índice siguiente del último episodio visto; sin historial devuelve el primero; si todos están vistos devuelve `null`. No reinicia al primer episodio cuando se vio uno adelantado.
+- Los episodios completos (≥95 %) se guardan como vistos (`WatchStore.save`) en lugar de borrarse (`remove`).
+
+**Móvil (Android)**
+- `WatchStore` añade una versión observable que se incrementa en `save()` y `remove()` para refrescar la UI.
+- `DetailScreen` usa `siguienteEpisodio` para el botón "Reproducir" y depende de `WatchStore.version`.
+- `PlayerScreen` guarda el episodio completo como visto.
+
+**TV (Android TV)**
+- `WatchStore` añade una versión observable que se incrementa en `save()` y `remove()` para refrescar la UI.
+- `DetailScreen` usa `siguienteEpisodio` para el botón "Reproducir" y depende de `WatchStore.version`.
+- `PlayerScreen` guarda el episodio completo como visto.
+
+**Escritorio**
+- `DesktopWatchStore` añade una versión observable que se incrementa en `save()` y `remove()` para refrescar la UI.
+- `DetailScreen` usa `siguienteEpisodio` para el botón "Reproducir" y depende de `WatchStore.version`.
+- `PlayerScreen` guarda el episodio completo como visto.
+
 ### v0.3.0 — 2026-12-18
 
 Rediseño visual completo de las tres apps, sistema de diseño compartido, nuevos
