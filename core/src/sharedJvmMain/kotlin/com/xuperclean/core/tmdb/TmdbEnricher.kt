@@ -45,6 +45,12 @@ public class TmdbEnricher(
         const val TTL_BUSQUEDA_MS = 60L * 24 * 60 * 60 * 1000
         const val MAX_ITEMS = 150
         const val MAX_BUSQUEDAS = 200
+        /**
+         * Versión del formato y del criterio de la caché persistida. Al subirla, la
+         * caché antigua (fichas, «miss» y búsquedas) se descarta al cargar y todo se
+         * vuelve a buscar desde cero; el archivo se reescribe con la versión nueva.
+         */
+        const val CACHE_VERSION = 2
         /** Umbral mínimo de coincidencia de título para aceptar un candidato. */
         const val UMBRAL = 55
 
@@ -289,7 +295,13 @@ public class TmdbEnricher(
             val texto = runCatching { cacheStore?.leer() }.getOrNull() ?: return@withLock
             runCatching {
                 val raiz = JSON.parseToJsonElement(texto) as? JsonObject ?: return@runCatching
-                val ahora = System.currentTimeMillis()
+                val version = (raiz["version"] as? JsonPrimitive)?.content?.toIntOrNull() ?: 1
+                if (version != CACHE_VERSION) {
+                    // Caché de una versión anterior: se descarta entera (también los miss)
+                    // y se persiste vacía con la versión actual, sin esperar a la próxima ficha.
+                    persistir()
+                    return@runCatching
+                }
                 (raiz["items"] as? JsonObject)?.forEach { (clave, valor) ->
                     val obj = valor as? JsonObject ?: return@forEach
                     val en = (obj["en"] as? JsonPrimitive)?.content?.toLongOrNull() ?: 0L
@@ -353,6 +365,7 @@ public class TmdbEnricher(
             }
             store.guardar(
                 buildJsonObject {
+                    put("version", CACHE_VERSION)
                     put("items", itemsJson)
                     put("busquedas", busquedasJson)
                 }.toString(),

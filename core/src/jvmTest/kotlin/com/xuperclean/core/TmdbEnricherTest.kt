@@ -301,6 +301,40 @@ class TmdbEnricherTest {
         assertNull(enricher.elegirPorTituloAlternativo(listOf(candidato), "Nagatoro"))
     }
 
+    @Test
+    fun cache_de_version_anterior_se_descarta_y_se_rebuscac_como_nueva() = runTest {
+        // Caché tal como la escribía la versión sin `version` (v1): un «miss» de
+        // Nagatoro y una búsqueda previa apuntando a un id equivocado.
+        val rutas = rutasTMDB()
+        val vieja = """{"items":{"nag-t1":{"en":"${System.currentTimeMillis()}","miss":true}},"busquedas":{"tv:Breaking Bad":{"en":"${System.currentTimeMillis()}","id":999999,"nombre":"Otro"}}}"""
+        val store = MemoriaStore().apply { datos = vieja }
+        val http = FakeHttp(rutas)
+        val enricher = TmdbEnricher(TmdbClient(http, TmdbCredentials("k")), store)
+
+        // El miss viejo ya no bloquea: se vuelve a buscar en TMDB.
+        val info = enricher.enrich(asset("nag-t1", "Breaking Bad T5", "Breaking Bad S5", "0", release = "2012-07-15"))
+        assertNotNull(info)
+        assertEquals("Breaking Bad", info.titulo)
+        // La búsqueda previa (id 999999) tampoco se reutiliza: se pidió /search/tv.
+        assertTrue(http.llamadas.any { it.contains("/search/tv") }, "no rebuscó: ${http.llamadas}")
+        assertEquals(TmdbEnricher.CACHE_VERSION, TmdbEnricher.JSON.parseToJsonElement(store.datos!!).let {
+            (it as kotlinx.serialization.json.JsonObject)["version"]!!.toString().trim('"').toInt()
+        })
+        assertTrue(!store.datos!!.contains("999999"), "conservó la búsqueda vieja: ${store.datos}")
+    }
+
+    @Test
+    fun cache_vacia_de_version_anterior_se_reescribe_sin_archivo_de_miss() = runTest {
+        val vieja = """{"items":{"nag-t1":{"en":"1","miss":true}},"busquedas":{}}"""
+        val store = MemoriaStore().apply { datos = vieja }
+        val rutas = mutableMapOf("/search/tv" to """{"results":[]}""")
+        val enricher = TmdbEnricher(TmdbClient(FakeHttp(rutas), TmdbCredentials("k")), store)
+        assertNull(enricher.enrich(asset("nag-t1", "Serie Inexistente Zz", null, "0")))
+        // Tras la primera pasada la caché es de la versión actual y sin el miss viejo.
+        val json = kotlinx.serialization.json.Json.parseToJsonElement(store.datos!!) as kotlinx.serialization.json.JsonObject
+        assertEquals(TmdbEnricher.CACHE_VERSION.toString(), json["version"]!!.toString().trim('"'))
+    }
+
     private fun assertFalseHabilitado(creds: TmdbCredentials?) {
         assertTrue(creds == null || !creds.habilitado)
     }
