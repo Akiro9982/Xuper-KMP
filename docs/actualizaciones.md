@@ -417,6 +417,16 @@ Cada versión publicada tiene su propia entrada en este archivo y su propio rele
 en GitHub. Las notas detalladas por canal se generan a partir de los mensajes de
 commit; aquí se resume lo realizado en cada lanzamiento.
 
+### v0.3.4 — 2026-12-20
+
+**Móvil**
+- Reproducción en segundo plano: la sesión de reproducción se mantiene activa al volver a la app tras una salida corta; ya no se recarga desde cero si la sesión siguió intacta. Solo recarga si realmente se perdió la conexión o el decodificador falló.
+- Botón de candado en los controles del reproductor: al activarse, congela toda la interacción táctil (no avanza, no retrocede, no muestra/oculta controles, no mueve la barra). Solo el botón de candado responde cuando está bloqueado, para poder quitarlo.
+- El botón de candado ya no queda fijo: se oculta solo a los 4 s sin interacción y vuelve a aparecer al tocar la pantalla, para dejar la imagen limpia. Cada toque lo muestra u oculta, y quitarlo devuelve los controles normales.
+
+**TV**
+- No se agregó candado en TV: el reproductor de TV sigue igual, sin botón de candado.
+
 ### v0.3.3 — 2026-12-20
 
 **Escritorio**

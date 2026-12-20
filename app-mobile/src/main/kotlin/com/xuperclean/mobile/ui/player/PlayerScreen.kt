@@ -75,6 +75,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.foundation.Canvas
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -961,10 +967,13 @@ fun PlayerScreen(
     var isPlaying by remember { mutableStateOf(false) }
     var controlsVisible by remember { mutableStateOf(true) }
     var inmersivo by remember { mutableStateOf(false) }
+    var isLocked by remember { mutableStateOf(false) }
     var sliderPos by remember { mutableFloatStateOf(0f) }
     var dragging by remember { mutableStateOf(false) }
     var interactionTick by remember { mutableIntStateOf(0) }
     fun touchControls() { controlsVisible = true; interactionTick++ }
+    // Al cambiar el candado se muestra el panel (y se reinicia el ocultado automático).
+    fun toggleLock() { isLocked = !isLocked; touchControls() }
 
     LaunchedEffect(player) {
         while (true) {
@@ -1011,6 +1020,7 @@ fun PlayerScreen(
     }
 
     LaunchedEffect(controlsVisible, interactionTick, isPlaying, dragging, verAjustes, errorMsg) {
+        // Con el candado puesto el botón también se oculta solo para dejar la imagen limpia.
         if (controlsVisible && isPlaying && !dragging && !verAjustes && errorMsg == null) {
             delay(4000)
             controlsVisible = false
@@ -1033,10 +1043,13 @@ fun PlayerScreen(
             .pointerInput(player, isLive) {
                 detectTapGestures(
                     onTap = { _ ->
+                        // Con el candado puesto, tocar la pantalla solo muestra u oculta
+                        // el botón del candado: nunca cambia la reproducción.
                         controlsVisible = !controlsVisible
                         interactionTick++
                     },
                     onDoubleTap = { point ->
+                        if (isLocked) return@detectTapGestures
                         touchControls()
                         if (!isLive && player.duration > 0) {
                             val delta = if (point.x < size.width / 2) -10_000L else 10_000L
@@ -1199,36 +1212,70 @@ fun PlayerScreen(
                     .padding(horizontal = 16.dp, vertical = 10.dp),
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        text = payload.title,
-                        style = MaterialTheme.typography.titleMedium,
-                        color = XuperColors.Texto,
-                        modifier = Modifier.weight(1f),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    IconButton(onClick = { touchControls(); verAjustes = true }) {
-                        Icon(
-                            Icons.Filled.Settings,
-                            contentDescription = "Ajustes de reproducción",
-                            tint = XuperColors.Texto,
+                    if (isLocked) {
+                        // Con el candado puesto solo responde el propio candado:
+                        // el resto de controles se oculta para no tocarlos por error.
+                        Spacer(Modifier.weight(1f))
+                        IconButton(onClick = { toggleLock() }) {
+                            Box(
+                                Modifier
+                                    .size(48.dp)
+                                    .background(XuperColors.Telon, CircleShape),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                LockGlyph(
+                                    tint = XuperColors.Texto,
+                                    keyhole = XuperColors.Telon,
+                                    modifier = Modifier.size(28.dp),
+                                )
+                            }
+                        }
+                    } else {
+                        Text(
+                            text = payload.title,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = XuperColors.Texto,
+                            modifier = Modifier.weight(1f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
-                    }
-                    IconButton(onClick = { touchControls(); inmersivo = !inmersivo }) {
-                        Icon(
-                            if (inmersivo) Icons.Filled.FullscreenExit else Icons.Filled.Fullscreen,
-                            contentDescription = if (inmersivo) "Salir de pantalla completa" else "Pantalla completa",
-                            tint = XuperColors.Texto,
-                        )
-                    }
-                    IconButton(onClick = onClose) {
-                        Icon(Icons.Filled.Close, contentDescription = "Cerrar", tint = XuperColors.Texto)
+                        IconButton(onClick = { touchControls(); verAjustes = true }) {
+                            Icon(
+                                Icons.Filled.Settings,
+                                contentDescription = "Ajustes de reproducción",
+                                tint = XuperColors.Texto,
+                            )
+                        }
+                        IconButton(onClick = { toggleLock() }) {
+                            Box(
+                                Modifier
+                                    .size(40.dp)
+                                    .background(XuperColors.Texto, CircleShape),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                LockGlyph(
+                                    tint = XuperColors.Fondo,
+                                    keyhole = XuperColors.Texto,
+                                    modifier = Modifier.size(24.dp),
+                                )
+                            }
+                        }
+                        IconButton(onClick = { touchControls(); inmersivo = !inmersivo }) {
+                            Icon(
+                                if (inmersivo) Icons.Filled.FullscreenExit else Icons.Filled.Fullscreen,
+                                contentDescription = if (inmersivo) "Salir de pantalla completa" else "Pantalla completa",
+                                tint = XuperColors.Texto,
+                            )
+                        }
+                        IconButton(onClick = onClose) {
+                            Icon(Icons.Filled.Close, contentDescription = "Cerrar", tint = XuperColors.Texto)
+                        }
                     }
                 }
                 // «EN VIVO» depende del CONTENIDO, no de la duración: al cambiar de
                 // fuente o al recrear el motor la duración pasa por 0 y antes eso
                 // convertía cualquier VOD en un directo.
-                if (isLive) {
+                if (isLive && !isLocked) {
                     // Estado en palabras, no una barra que nunca progresa: punto + texto.
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -1246,7 +1293,7 @@ fun PlayerScreen(
                         )
                     }
                     Spacer(Modifier.height(8.dp))
-                } else {
+                } else if (!isLocked) {
                     // Progreso confinado en su propia sección: el sondeo de 500 ms solo
                     // recompone el slider y los tiempos, no los controles ni el overlay.
                     PlayerProgressControls(
@@ -1266,13 +1313,13 @@ fun PlayerScreen(
                     )
                 }
                 Spacer(Modifier.height(6.dp))
-                Row(
+                if (!isLocked) Row(
                     Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterHorizontally),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                 // Saltar de capítulo: cruzan de temporada sola (índice plano ordenado).
-                if (esEpisodio) IconButton(onClick = { touchControls(); saltarEpisodio(-1) }) {
+                if (esEpisodio) IconButton(onClick = { if (!isLocked) { touchControls(); saltarEpisodio(-1) } }) {
                     Icon(
                         Icons.Filled.SkipPrevious,
                         "Episodio anterior",
@@ -1281,15 +1328,12 @@ fun PlayerScreen(
                 }
                 if (!isLive) IconButton(
                     enabled = durationMs > 0,
-                    onClick = { touchControls(); player.seekTo((player.currentPosition - 10_000).coerceAtLeast(0)) },
+                    onClick = { if (!isLocked) { touchControls(); player.seekTo((player.currentPosition - 10_000).coerceAtLeast(0)) } }
                 ) {
                     Icon(Icons.Filled.Replay10, "Retroceder 10 segundos", tint = Color.White)
                 }
                 androidx.compose.material3.FilledIconButton(
-                    onClick = {
-                        touchControls()
-                        if (player.isPlaying) player.pause() else player.play()
-                    },
+                    onClick = { if (!isLocked) { touchControls(); if (player.isPlaying) player.pause() else player.play() } },
                     modifier = Modifier.size(48.dp),
                 ) {
                     Icon(
@@ -1301,11 +1345,11 @@ fun PlayerScreen(
                 }
                 if (!isLive) IconButton(
                     enabled = durationMs > 0,
-                    onClick = { touchControls(); player.seekTo((player.currentPosition + 10_000).coerceAtMost(durationMs)) },
+                    onClick = { if (!isLocked) { touchControls(); player.seekTo((player.currentPosition + 10_000).coerceAtMost(durationMs)) } }
                 ) {
                     Icon(Icons.Filled.Forward10, "Avanzar 10 segundos", tint = Color.White)
                 }
-                if (esEpisodio) IconButton(onClick = { touchControls(); saltarEpisodio(1) }) {
+                if (esEpisodio) IconButton(onClick = { if (!isLocked) { touchControls(); saltarEpisodio(1) } }) {
                     Icon(
                         Icons.Filled.SkipNext,
                         "Episodio siguiente",
@@ -1398,6 +1442,40 @@ fun PlayerScreen(
  * violeta lo reproducido; así se ve de un vistazo cuánto hay por delante.
  */
 /** Slider y tiempos: lee los estados en cada tick dentro de esta sección (recomposición confinada). */
+// Candado dibujado a mano: el proyecto no trae el icono Lock de material-icons.
+@Composable
+private fun LockGlyph(tint: Color, keyhole: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier) {
+        val w = size.width
+        val h = size.height
+        val stroke = w * 0.13f
+        val shackleR = w * 0.24f
+        val shackleCy = h * 0.40f
+        // Arco del cierre.
+        drawArc(
+            color = tint,
+            startAngle = 180f,
+            sweepAngle = 180f,
+            useCenter = false,
+            topLeft = Offset(w / 2f - shackleR, shackleCy - shackleR),
+            size = Size(shackleR * 2f, shackleR * 2f),
+            style = Stroke(width = stroke, cap = StrokeCap.Round),
+        )
+        // Patas del arco hasta el cuerpo.
+        drawLine(tint, Offset(w / 2f - shackleR, shackleCy), Offset(w / 2f - shackleR, h * 0.52f), stroke, StrokeCap.Round)
+        drawLine(tint, Offset(w / 2f + shackleR, shackleCy), Offset(w / 2f + shackleR, h * 0.52f), stroke, StrokeCap.Round)
+        // Cuerpo.
+        drawRoundRect(
+            color = tint,
+            topLeft = Offset(w * 0.18f, h * 0.48f),
+            size = Size(w * 0.64f, h * 0.44f),
+            cornerRadius = CornerRadius(w * 0.10f, w * 0.10f),
+        )
+        // Ojo de la cerradura.
+        drawCircle(color = keyhole, radius = w * 0.07f, center = Offset(w / 2f, h * 0.70f))
+    }
+}
+
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 private fun PlayerProgressControls(
