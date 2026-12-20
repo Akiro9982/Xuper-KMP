@@ -417,6 +417,16 @@ Cada versión publicada tiene su propia entrada en este archivo y su propio rele
 en GitHub. Las notas detalladas por canal se generan a partir de los mensajes de
 commit; aquí se resume lo realizado en cada lanzamiento.
 
+### v0.3.3 — 2026-12-20
+
+**Escritorio**
+- Tarjetas de episodios de *Ijiranaide, Nagatoro-san*: ahora se buscan por títulos alternativos TMDB exactos (normalizados), altura mínima según contenido y título en 2 líneas. Se corrigieron las minaturas vacías.
+- Actualizador: lanzamiento con `cmd /c` y borrado del script desde proceso aparte; ya no queda consola abierta ni el mensaje «No se ha encontrado el archivo por lotes.».
+- Caché de TMDB versión 2: la caché vieja (incl. fallos guardados) se descarta al cargar; las series se buscan desde cero.
+
+**Móvil y TV**
+- El cambio de caché TMDB afecta a los tres canales; las series se enriquecen de nuevo sin datos antiguos.
+
 ### v0.3.2 — 2026-12-19
 
 Corrección de las tarjetas de episodios en la versión de escritorio: ahora se muestra la miniatura del episodio y el texto (número, título y sinopsis) queda alineado debajo de la imagen, con el mismo estilo que móvil y TV.
