@@ -467,7 +467,7 @@ private fun DetailContent(
                                 androidx.compose.animation.slideOutHorizontally(animationSpec = androidx.compose.animation.core.tween(120)) { -it / 8 })
                     },
                     label = "season-episodes",
-                ) { _ ->
+                ) { temporada ->
                     LazyRow(
                         contentPadding = PaddingValues(horizontal = 16.dp),
                         horizontalArrangement = Arrangement.spacedBy(separacionEp),
@@ -475,7 +475,9 @@ private fun DetailContent(
                     ) {
                         itemsIndexed(
                             episodios,
-                            key = { _, ep -> ep.episode.contentId },
+                            // La temporada forma parte de la clave: al cambiar de temporada
+                            // el estado de la fila no se reutiliza con otras tarjetas.
+                            key = { _, ep -> "$temporada-${ep.episode.contentId}" },
                             contentType = { _, _ -> "ep-card" },
                         ) { indice, ep ->
                             EpisodeCard(
