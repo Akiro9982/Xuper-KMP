@@ -417,6 +417,41 @@ Cada versión publicada tiene su propia entrada en este archivo y su propio rele
 en GitHub. Las notas detalladas por canal se generan a partir de los mensajes de
 commit; aquí se resume lo realizado en cada lanzamiento.
 
+### v0.3.5 — 2026-12-23
+
+Arreglo del portal que dejó las tres apps sin canales: el portal respondía
+`portal200001` («版本已停止使用») aunque la clave y el build fueran válidos.
+
+**Los tres canales (core)**
+- El portal ahora exige dos cabeceras en **todas** las peticiones y sin ellas
+  rechaza la conexión:
+  - `X-Request-Trace`: un UUID v4 aleatorio nuevo por cada petición.
+  - `X-Client-Meta`: `md5(traceId + 213f24ac-14b7-4c03-a209-383ead1b014f)` en
+    hexadecimal minúscula (constante del framework, como `SN_SALT`).
+- Las cabeceras viajan en las dos vías de petición: el cliente del portal
+  (`XuperPortalClient`, que cubre sesión, live, VOD y el sondeo de builds de la
+  recuperación) y el registro del terminal en el repositorio (`portalPost`:
+  `v3/snToken`, `v8/active` de registro y renovación de sesión).
+- Código nuevo en `core/.../net/PortalTrace.kt` (`portalTraceId`,
+  `portalClientMeta`, `portalTraceHeaders`), común a móvil, TV y escritorio.
+
+**Perfil de conexión**
+- Perfil vigente: build 49920 (`apkVer`/`apkVersion`), appId
+  `com.android.msandroid`, clave y hosts actuales, `portalCode` `masnew`. El
+  perfil viejo (43404/49902) ya lo rechaza el portal.
+- Los valores por defecto de `XuperConfig` se alinearon con ese perfil: un
+  primer arranque sin red ya no nace con el build retirado.
+- Si la descarga de `profile.json` falla, la app reintenta cada 20 s en vez de
+  quedarse toda la sesión con el perfil guardado en caché.
+
+**Pruebas y documentación**
+- `PortalTraceTest`: formato del UUID v4, vector md5 fijo y `traceId` distinto
+  por petición.
+- Sonda live `PortalPerfilVigenteTest` contra el portal real: registro, sesión,
+  `getSlbInfo` y `getLiveData`; resultado medido 1034 canales,
+  `portalCode=masnew`.
+- `docs/lote0-diagnostico.md`: sección nueva con la causa y el arreglo.
+
 ### v0.3.4 — 2026-12-20
 
 **Móvil**

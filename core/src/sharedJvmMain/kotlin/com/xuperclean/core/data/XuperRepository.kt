@@ -30,6 +30,7 @@ import com.xuperclean.core.model.SearchData
 import com.xuperclean.core.model.SlbInfo
 import com.xuperclean.core.model.VodAsset
 import com.xuperclean.core.net.HttpEngine
+import com.xuperclean.core.net.portalTraceHeaders
 import okhttp3.OkHttpClient
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -238,15 +239,18 @@ public class XuperRepository(
     ): String {
         val resultado = httpEngine.post(
             "https://$host$ruta",
-            mapOf(
-                "user-agent" to "okhttp/3.12.12",
-                "apkver" to version,
-                "apk" to apk,
-                "spkgver" to spkgVer,
-                "content-type" to "application/json;charset=utf-8",
-                "accept-encoding" to "identity",
-                "cache-control" to "no-store;Content-type:application/json;charset=utf-8",
-            ),
+            buildMap {
+                put("user-agent", "okhttp/3.12.12")
+                put("apkver", version)
+                put("apk", apk)
+                put("spkgver", spkgVer)
+                put("content-type", "application/json;charset=utf-8")
+                put("accept-encoding", "identity")
+                put("cache-control", "no-store;Content-type:application/json;charset=utf-8")
+                // Traza obligatoria desde 2026-12-23 (registro y renovación de sesión):
+                // sin ella el portal responde portal200001.
+                putAll(portalTraceHeaders())
+            },
             cuerpo.encodeToByteArray(),
         )
         val texto = resultado.bodyText

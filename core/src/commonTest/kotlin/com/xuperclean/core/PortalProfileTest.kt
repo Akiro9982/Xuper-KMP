@@ -25,15 +25,17 @@ class PortalProfileTest {
         val config = XuperConfig(sn = "x")
         PortalProfile(apkVer = "60000").applyTo(config)
         assertEquals("60000", config.apkVerHeader)
-        assertEquals("e9c7f6e7cf5bfdddb57bfe1f6dfffc6dfdbf777e3adfae1b", config.portalKey)
+        // Sin clave en el perfil se conserva la por defecto (la del build vigente).
+        assertEquals("db5ddfdb869cff5e1beffe1cd37fdadb4f7fdfcdde69dd5b", config.portalKey)
     }
 
     @Test
     fun no_aplica_campos_vacios() {
         val config = XuperConfig(sn = "x")
         PortalProfile(apkVer = "  ", hosts = emptyList()).applyTo(config)
-        assertEquals("60291", config.apkVerHeader)
-        assertEquals(1, config.portalHosts.size)
+        assertEquals("49920", config.apkVerHeader)
+        // Los hosts por defecto del build vigente se conservan.
+        assertEquals(XuperConfig(sn = "x").portalHosts, config.portalHosts)
     }
 
     @Test

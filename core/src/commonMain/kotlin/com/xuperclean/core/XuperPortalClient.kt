@@ -13,6 +13,7 @@ import com.xuperclean.core.model.SearchData
 import com.xuperclean.core.model.SlbInfo
 import com.xuperclean.core.model.VodAsset
 import com.xuperclean.core.net.HttpEngine
+import com.xuperclean.core.net.portalTraceHeaders
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -59,6 +60,9 @@ public class XuperPortalClient(
         put("User-Agent", "okhttp/4.9.3")
         put("Content-Type", "application/json;charset=utf-8")
         put("Cache-Control", "no-store")
+        // Traza obligatoria desde 2026-12-23: un traceId nuevo por petición.
+        // Sin estas dos cabeceras el portal responde portal200001.
+        putAll(portalTraceHeaders())
         portalCode?.let { put("portalCode", it) }
     }
 
@@ -108,8 +112,13 @@ public class XuperPortalClient(
      */
     public suspend fun refreshProfileIfNeeded() {
         if (perfilConsultado || config.profileUrl.isBlank()) return
-        perfilConsultado = true
+        // Un fallo de red no puede dejar la app toda la ejecución con el perfil guardado
+        // (un perfil viejo hace que el portal responda portal200001): se reintenta cuando
+        // pasa el enfriamiento, en vez de dar la consulta por hecha.
+        ultimoIntentoPerfil?.let { if (it.elapsedNow() < PROFILE_RETRY_COOLDOWN) return }
+        ultimoIntentoPerfil = TimeSource.Monotonic.markNow()
         val remoto = PortalProfile.fetch(http, config.profileUrl) ?: return
+        perfilConsultado = true
         if (!remoto.updatesAnything()) return
         remoto.applyTo(config)
         val combinado = remoto.mergedWith(perfilAplicado)
@@ -119,6 +128,8 @@ public class XuperPortalClient(
 
     private var perfilConsultado: Boolean = false
     private var perfilAplicado: PortalProfile? = null
+    /** Último intento de descargar el perfil remoto (éxito o fallo). */
+    private var ultimoIntentoPerfil: TimeMark? = null
 
     /** Serializa la recuperación: varias peticiones en paralelo no repiten barridos. */
     private val recuperacionMutex = Mutex()
@@ -687,6 +698,9 @@ public class XuperPortalClient(
 
         /** Tasa mínima entre recuperaciones fallidas (evita barridos duplicados). */
         private val RECOVERY_COOLDOWN = 30.seconds
+
+        /** Espera mínima entre intentos de descargar el perfil remoto (`profile.json`). */
+        private val PROFILE_RETRY_COOLDOWN = 20.seconds
 
         public val DEFAULT_RECOMMEND_CODES: List<String> =
             (1..6).map { "masnew_featured%02d".format(it) }

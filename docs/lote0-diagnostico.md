@@ -475,6 +475,33 @@ la compuerta afecta también a v8/active. Acepta **un valor exacto**: 43403 y 43
 Verificación: barrido real 43390-43449 (16 en paralelo por bloque) que encuentra 43404 en el
 primer bloque; 3 pruebas nuevas (VersionRecoveryTest) y 8 de perfil (PortalProfileTest).
 
+### El portal exige cabeceras de traza (2026-12-23)
+
+Desde el 2026-12-23 el portal exige dos cabeceras en **todas** las peticiones:
+
+- `X-Request-Trace`: UUID v4 aleatorio, uno nuevo por petición.
+- `X-Client-Meta`: `md5(traceId + 213f24ac-14b7-4c03-a209-383ead1b014f)` en hexadecimal
+  minúscula (constante del framework, igual que `SN_SALT`).
+
+Sin ellas responde `portal200001` («版本已停止使用») aunque la clave y el build sean
+válidos (confirmado en xuper-profile, `docs/portal.md` y `scripts/portal_client.py`).
+
+- `portalTraceHeaders()` en `core/src/commonMain/.../net/PortalTrace.kt` genera el par y
+  nunca reutiliza el traceId. Es código común: vale para móvil, TV y escritorio.
+- Lo usan las dos vías de petición: `XuperPortalClient.portalHeaders()` (sesión, live, VOD
+  y el sondeo de builds de la recuperación) y `XuperRepository.portalPost()` (registro
+  `v3/snToken`, `v8/active` de registro y renovación de sesión).
+- El perfil remoto se sigue aplicando al arrancar, pero un fallo de red ya no marca la
+  consulta como hecha para toda la ejecución: se reintenta cada 20 s. Así un perfil viejo
+  en caché no se queda pegado si `profile.json` no respondió en el primer intento.
+- Valores por defecto de `XuperConfig` alineados con el perfil vigente (49920, appId
+  `com.android.msandroid`, hosts actuales), para que un primer arranque sin red no nazca
+  con el build retirado.
+
+Verificación: `PortalTraceTest` (formato, vector md5 y traceId distinto por petición) y la
+sonda live `PortalPerfilVigenteTest` contra el portal real: registro, sesión, `getSlbInfo`
+y `getLiveData` con 1034 canales y `portalCode=masnew`.
+
 ### Fuente pasa a Audio (2026-11-20)
 
 MovieVariant.audioInfo lista idiomas ISO (spa,eng, spa,spa,eng, eng,lat) y **todos los títulos

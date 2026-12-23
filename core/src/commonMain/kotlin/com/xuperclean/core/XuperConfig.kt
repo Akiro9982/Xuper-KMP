@@ -10,16 +10,28 @@ public data class XuperConfig(
     // Token de registro del terminal (v3/snToken). Desde el portal 5.x v8/active lo exige:
     // sin el la respuesta llega sin data y no hay sesion.
     var snToken: String = "",
-    /** Hosts del portal (rotan por DCS; el cliente prueba en orden). */
+    /**
+     * Hosts del portal (rotan por DCS; el cliente prueba en orden).
+     * Base = perfil vigente publicado (49920, 2026-12-23); el perfil remoto manda.
+     */
     var portalHosts: List<String> = listOf(
-        "eaeylu.bvsvfb8c.com",
+        "edastu.udigkkrc.com",
+        "brkhzs.udigkkrc.com",
+        "mptec.dhkrxuzcy.com",
+        "ftmrmy.jdfey0cd.com",
+        "fuxok.nguvmqhpk.com",
+        "eajmnp.hcgv1dt8.com",
+        "hinumz.a878kkoyc.com",
+        "krdwvd.swcaw7qx.com",
+        "osuhk.m3x8o50te.com",
+        "oogoy.f30c96w8.com",
     ),
     /** build interno del APK en la cabecera apkVer (NO el versionCode). */
-    var apkVerHeader: String = "60291",
+    var apkVerHeader: String = "49920",
     /** Versión APK declarada en los bodies (la que usa el build aceptado). */
-    var apkVersion: String = "60291",
-    /** appId de la app móvil 5.2.0 (`com.msandroid.mobile`); el perfil puede cambiarlo. */
-    var appId: String = "com.msandroid.mobile",
+    var apkVersion: String = "49920",
+    /** appId del cliente aceptado (`com.android.msandroid`); el perfil puede cambiarlo. */
+    var appId: String = "com.android.msandroid",
     val language: String = "es",
     /**
      * Identificadores de columnas del portal. Son `var` y viajan en el perfil remoto:
@@ -37,8 +49,8 @@ public data class XuperConfig(
     var columnRootSelector: Long = -1L,
     var reserve1: String = "583442714b345572434a4d5769637461545a735936413d3d",
     var macAddr: String = "02:00:00:00:00:00",
-    /** `sysVersion` del build móvil 5.2.0: el portal acepta el release de Android. */
-    var sysVersion: String = "9",
+    /** `sysVersion` que declara el build aceptado (49920). */
+    var sysVersion: String = "2024-12-06 10:43:45_33_13_",
     val hardwareInfo: String = "Samsung",
     val model: String = "SM-S908N",
     val product: String = "b0qksx",
@@ -53,16 +65,16 @@ public data class XuperConfig(
 
     // ---- Identidad/sesión por terminal (sistema del cliente NetXus) ----
     /** Clave del build aceptado en hex crudo (24 bytes): no exige descargar APKs. */
-    var portalKey: String = "e9c7f6e7cf5bfdddb57bfe1f6dfffc6dfdbf777e3adfae1b",
+    var portalKey: String = "db5ddfdb869cff5e1beffe1cd37fdadb4f7fdfcdde69dd5b",
     /** Registro de terminal: otro host/app/clave del propio proveedor. */
-    var registrationHost: String = "eaeylu.bvsvfb8c.com",
-    var registrationKey: String = "e9c7f6e7cf5bfdddb57bfe1f6dfffc6dfdbf777e3adfae1b",
-    var registrationAppId: String = "com.msandroid.mobile",
-    var registrationApkVersion: String = "60291",
-    var registrationSpkgVer: String = "9",
-    var registrationSysVersion: String = "9",
-    /** Cabecera `spkgVer` de las peticiones al portal (build 5.2.0 → 9). */
-    var spkgVer: String = "9",
+    var registrationHost: String = "brkhzs.udigkkrc.com",
+    var registrationKey: String = "db5ddfdb869cff5e1beffe1cd37fdadb4f7fdfcdde69dd5b",
+    var registrationAppId: String = "com.android.msandroid",
+    var registrationApkVersion: String = "49920",
+    var registrationSpkgVer: String = "2024-12-06 10:43:45_33_13_",
+    var registrationSysVersion: String = "2024-12-06 10:43:45_33_13_",
+    /** Cabecera `spkgVer` de las peticiones al portal (build 49920). */
+    var spkgVer: String = "2024-12-06 10:43:45_33_13_",
     /** `openNum` inicial del terminal (el cliente oficial arranca en 600). */
     var openNumInicial: Int = 600,
 
