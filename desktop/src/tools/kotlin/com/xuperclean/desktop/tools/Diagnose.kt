@@ -1,6 +1,8 @@
 package com.xuperclean.desktop.tools
 
 import com.xuperclean.core.StreamBuilder
+import com.xuperclean.core.XuperConfig
+import com.xuperclean.core.net.NetworkDiagnostics
 import com.xuperclean.core.model.Channel
 import com.xuperclean.core.model.CdnEntry
 import com.xuperclean.core.model.MovieVariant
@@ -297,18 +299,10 @@ private fun medirPlaylist(url: String, headers: Map<String, String>): String {
 // ---------------------------------------------------------------- E) DNS
 
 private fun dns() {
-    val hosts = listOf(
-        "portal" to "msandroid-*.com",
-        "playlist" to "niguof.vynbszicd.com",
-        "segmentos" to "ccbab.faolmbghu.com",
-    )
-    hosts.forEach { (etiqueta, h) ->
-        if (h.contains("*")) return@forEach
-        repeat(2) { i ->
-            val t = System.currentTimeMillis()
-            val ips = runCatching { NetProvider.dns.lookup(h).map { it.hostAddress } }.getOrElse { listOf("ERROR ${it.message}") }
-            println("  [$i] $etiqueta $h -> ${System.currentTimeMillis() - t}ms $ips")
-        }
+    // Capas por host: DNS del operador, DoH, TCP 443 y TLS validado.
+    val hosts = XuperConfig(sn = "").portalHosts.take(4)
+    NetworkDiagnostics.diagnose(hosts, NetProvider.dns).forEach { r ->
+        println("  ${r.resumen()}")
     }
 }
 

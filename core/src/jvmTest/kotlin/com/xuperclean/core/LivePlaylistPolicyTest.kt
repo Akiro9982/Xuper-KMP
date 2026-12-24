@@ -19,6 +19,39 @@ class LivePlaylistPolicyTest {
     }
 
     @Test
+    fun `el cambio de CDN inserta una sola discontinuidad antes del primer segmento`() {
+        val playlist = """
+            #EXTM3U
+            #EXT-X-VERSION:3
+            #EXT-X-TARGETDURATION:6
+            #EXTINF:6.0,
+            seg1.ts
+            #EXTINF:6.0,
+            seg2.ts
+        """.trimIndent()
+        val salida = LivePlaylistPolicy.proxify(
+            playlist,
+            "https://cdn.example/live/chan.m3u8",
+            "http://127.0.0.1:9999",
+            insertDiscontinuity = true,
+        )
+        val lineas = salida.lines()
+        assertEquals(1, lineas.count { it == "#EXT-X-DISCONTINUITY" })
+        val iDisc = lineas.indexOf("#EXT-X-DISCONTINUITY")
+        val iSeg = lineas.indexOfFirst { it.startsWith("http://127.0.0.1:9999/seg?u=") }
+        assertEquals(iSeg, iDisc + 1)
+    }
+
+    @Test
+    fun `un 409 o 403 cuenta como rechazo de firma y no como reintento de segmento`() {
+        assertTrue(LivePlaylistPolicy.isAuthRejection(401))
+        assertTrue(LivePlaylistPolicy.isAuthRejection(403))
+        assertTrue(LivePlaylistPolicy.isAuthRejection(409))
+        assertTrue(LivePlaylistPolicy.isAuthRejection(451))
+        assertFalse(LivePlaylistPolicy.isAuthRejection(404))
+    }
+
+    @Test
     fun `la playlist reescribe segmentos absolutos, relativos y la clave`() {
         val playlist = """
             #EXTM3U

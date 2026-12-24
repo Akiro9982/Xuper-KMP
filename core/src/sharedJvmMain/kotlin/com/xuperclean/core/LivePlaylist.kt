@@ -24,6 +24,14 @@ public object LivePlaylistPolicy {
     public fun shouldRetrySegment(status: Int): Boolean =
         status == 404 || status == 408 || status == 429 || status in 500..599
 
+    /**
+     * Rechazo por firma/reloj: 401, 403, 409 o 451. Primero se recalibra el
+     * reloj con el `Date` de la respuesta y se re-firma; si insiste, se renueva
+     * el token/sesión del directo y se reintenta.
+     */
+    public fun isAuthRejection(status: Int): Boolean =
+        status == 401 || status == 403 || status == 409 || status == 451
+
     /** Código que se entrega al reproductor: 200 si hay segmento, 502 en cualquier otro caso. */
     public fun statusForPlayer(status: Int): Int = if (status in 200..299) 200 else 502
 
@@ -39,10 +47,12 @@ public object LivePlaylistPolicy {
         playlistUrl: String,
         proxyBase: String,
         token: String? = null,
+        insertDiscontinuity: Boolean = false,
     ): String {
         val base = runCatching { URL(playlistUrl) }.getOrNull() ?: return playlist
         val sufijo = if (token.isNullOrEmpty()) "" else "&t=$token"
         val keyUri = Regex("""URI="([^"]*)"""")
+        var discontinuidadPuesta = !insertDiscontinuity
         return playlist.lineSequence().joinToString("\n") { raw ->
             val line = raw.trim()
             when {
@@ -64,7 +74,17 @@ public object LivePlaylistPolicy {
                 else -> {
                     val absolute = runCatching { URL(base, line).toString() }.getOrNull()
                     if (absolute == null) raw
-                    else "$proxyBase/seg?u=${URLEncoder.encode(absolute, "UTF-8")}$sufijo"
+                    else {
+                        val proxificada = "$proxyBase/seg?u=${URLEncoder.encode(absolute, "UTF-8")}$sufijo"
+                        // Tras rotar de CDN el reproductor debe reiniciar PTS/PCR:
+                        // se marca con DISCONTINUITY el primer segmento servido.
+                        if (!discontinuidadPuesta) {
+                            discontinuidadPuesta = true
+                            "#EXT-X-DISCONTINUITY\n$proxificada"
+                        } else {
+                            proxificada
+                        }
+                    }
                 }
             }
         }

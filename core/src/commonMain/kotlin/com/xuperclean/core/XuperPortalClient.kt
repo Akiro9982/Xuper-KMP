@@ -13,6 +13,7 @@ import com.xuperclean.core.model.SearchData
 import com.xuperclean.core.model.SlbInfo
 import com.xuperclean.core.model.VodAsset
 import com.xuperclean.core.net.HttpEngine
+import com.xuperclean.core.net.PortalRequestQueue
 import com.xuperclean.core.net.portalTraceHeaders
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -38,6 +39,8 @@ import kotlinx.serialization.json.put
 public class XuperPortalClient(
     public val config: XuperConfig,
     private val http: HttpEngine,
+    /** Ritmo, vía urgente, deduplicación y watchdog (compartida con el registro). */
+    private val queue: PortalRequestQueue = PortalRequestQueue(),
 ) {
     private val codec = PortalCodec(config)
 
@@ -77,20 +80,45 @@ public class XuperPortalClient(
     }
 
     /** POST cifrado a un endpoint del portal con fallback por hosts rotativos. */
-    private suspend fun post(path: String, bean: JsonObject, portalCode: String): JsonObject =
-        postOnce(path, bean, portalCode, reintentarVersion = true)
+    private suspend fun post(
+        path: String,
+        bean: JsonObject,
+        portalCode: String,
+        urgent: Boolean = false,
+    ): JsonObject = postOnce(path, bean, portalCode, urgent, reintentarVersion = true)
 
+    /**
+     * Agrupa peticiones idénticas en vuelo y, dentro, aplica ritmo y watchdog a
+     * cada intento HTTP. La recuperación de versión (`aceptaBuild`) queda fuera
+     * de la cola a propósito: sondeos en paralelo no deben esperar 450 ms cada uno.
+     */
     private suspend fun postOnce(
         path: String,
         bean: JsonObject,
         portalCode: String,
+        urgent: Boolean,
         reintentarVersion: Boolean,
     ): JsonObject {
         val body = codec.encryptBody(bean, portalCode)
+        return queue.shared("$path|$portalCode|$body") {
+            postWithHosts(path, bean, portalCode, body, urgent, reintentarVersion)
+        }
+    }
+
+    private suspend fun postWithHosts(
+        path: String,
+        bean: JsonObject,
+        portalCode: String,
+        body: String,
+        urgent: Boolean,
+        reintentarVersion: Boolean,
+    ): JsonObject {
         var last: Exception? = null
         for (host in hostOrder()) {
             try {
-                val r = http.post("https://$host$path", portalHeaders(), body.encodeToByteArray())
+                val r = queue.execute(urgent) {
+                    http.post("https://$host$path", portalHeaders(), body.encodeToByteArray())
+                }
                 if (r.status !in 200..299) {
                     last = XuperException.Portal(r.status.toString(), "HTTP ${r.status} en $host")
                     continue
@@ -103,7 +131,7 @@ public class XuperPortalClient(
                     preferredHost = host
                     if (reintentarVersion && e.returnCode == VERSION_RETIRED_CODE) {
                         if (recoverConnection()) {
-                            return postOnce(path, bean, portalCode, reintentarVersion = false)
+                            return postWithHosts(path, bean, portalCode, body, urgent, reintentarVersion = false)
                         }
                         throw XuperException.VersionRetired(e.returnCode)
                     }
@@ -381,7 +409,7 @@ public class XuperPortalClient(
             put("snToken", config.snToken)
             put("sn", config.sn)
         }
-        return codec.json.decodeFromJsonElement(ActiveData.serializer(), dataOf(post("/api/portalCore/v8/active", bean, "")))
+        return codec.json.decodeFromJsonElement(ActiveData.serializer(), dataOf(post("/api/portalCore/v8/active", bean, "", urgent = true)))
     }
 
     /**
@@ -407,7 +435,7 @@ public class XuperPortalClient(
             put("userIdentity", session.userIdentity ?: "1")
             put("userToken", session.userToken)
         }
-        return codec.json.decodeFromJsonElement(SlbInfo.serializer(), dataOf(post("/api/portalCore/v15/getSlbInfo", bean, session.portalCode)))
+        return codec.json.decodeFromJsonElement(SlbInfo.serializer(), dataOf(post("/api/portalCore/v15/getSlbInfo", bean, session.portalCode, urgent = true)))
     }
 
     /** POST /api/portalCore/v6/getLiveData — catálogo de canales en vivo. */
@@ -426,7 +454,7 @@ public class XuperPortalClient(
             put("userId", session.userId)
             put("userToken", session.userToken)
         }
-        val data = dataOf(post("/api/portalCore/v6/getLiveData", bean, session.portalCode))
+        val data = dataOf(post("/api/portalCore/v6/getLiveData", bean, session.portalCode, urgent = true))
         val channels = (data["channelList"] as? JsonArray) ?: return emptyList()
         return channels.map { codec.json.decodeFromJsonElement(Channel.serializer(), it) }
     }
@@ -675,7 +703,7 @@ public class XuperPortalClient(
                 put("episodeNumberList", buildJsonArray { episodeNumbers.forEach { add(kotlinx.serialization.json.JsonPrimitive(it)) } })
             }
         }
-        return codec.json.decodeFromJsonElement(PlayTicket.serializer(), dataOf(post("/api/portalCore/v10/startPlayVOD", bean, session.portalCode)))
+        return codec.json.decodeFromJsonElement(PlayTicket.serializer(), dataOf(post("/api/portalCore/v10/startPlayVOD", bean, session.portalCode, urgent = true)))
     }
 
     /** POST /v3/searchByName — buscador global. */

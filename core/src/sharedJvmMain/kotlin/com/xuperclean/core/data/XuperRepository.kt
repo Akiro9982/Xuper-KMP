@@ -1,5 +1,6 @@
 package com.xuperclean.core.data
 
+import com.xuperclean.core.ExpiringCache
 import com.xuperclean.core.NexusPortal
 import com.xuperclean.core.PortalProfile
 import com.xuperclean.core.TextIdentityStore
@@ -30,6 +31,7 @@ import com.xuperclean.core.model.SearchData
 import com.xuperclean.core.model.SlbInfo
 import com.xuperclean.core.model.VodAsset
 import com.xuperclean.core.net.HttpEngine
+import com.xuperclean.core.net.PortalRequestQueue
 import com.xuperclean.core.net.portalTraceHeaders
 import okhttp3.OkHttpClient
 import kotlinx.coroutines.Dispatchers
@@ -115,8 +117,11 @@ public class XuperRepository(
         if (config.sn != ident.sn) config.sn = ident.sn
         if (config.macAddr != ident.macAddr) config.macAddr = ident.macAddr
     }
+    /** Cola única para portal y registro: ritmo, vía urgente, dedupe y watchdog. */
+    private val portalQueue = PortalRequestQueue()
+
     private val client: XuperPortalClient by lazy {
-        XuperPortalClient(config, httpEngine).apply {
+        XuperPortalClient(config, httpEngine, portalQueue).apply {
             onProfileChanged = { nuevo ->
                 val previo = store.portalProfile()?.let(PortalProfile::parse)
                 store.savePortalProfile(PortalProfile.encode(nuevo.mergedWith(previo)))
@@ -127,6 +132,8 @@ public class XuperRepository(
         SessionManager(
         client, config, nowMs = { System.currentTimeMillis() },
         preparar = { asegurarIdentidad() },
+        // Al renovar la sesión, el SLB cacheado puede traer tokens viejos.
+        onRefreshed = { slbCache.clear() },
     )
     }
 
@@ -194,15 +201,17 @@ public class XuperRepository(
     private val dataRegex = Regex("\"data\"\\s*:\\s*\"([0-9a-fA-F]+)\"")
 
     private val stateMutex = Mutex()
-    private var slbCache: SlbInfo? = null
-    private var liveChannelsCache: List<Channel>? = null
+    // TTL real para SLB, canales, home y catálogo: antes se guardaban para siempre
+    // y los tokens/hosts rotados quedaban fijados hasta cerrar la app.
+    private val slbCache = ExpiringCache<String, SlbInfo>(SLB_CACHE_TTL_MS, 1) { System.currentTimeMillis() }
+    private val liveChannelsCache = ExpiringCache<String, List<Channel>>(LIVE_CACHE_TTL_MS, 1) { System.currentTimeMillis() }
+    private val homeCache = ExpiringCache<String, NextColumnsData>(LIVE_CACHE_TTL_MS, 1) { System.currentTimeMillis() }
+    private val catalogCache = ExpiringCache<String, List<VodAsset>>(LIVE_CACHE_TTL_MS, 1) { System.currentTimeMillis() }
     // Cachés del árbol LIVE con TTL y límite: las IP/datos del portal rotan y la
     // guía no debe crecer sin bound en terminales con poca memoria.
     private var liveCategoriesCache: List<ColumnInfo>? = null
     private var liveCategoriesAt = 0L
     private val liveColumnCache = LinkedHashMap<Long, Pair<List<Channel>, Long>>(16, 0.75f, true)
-    private var homeCache: NextColumnsData? = null
-    @Volatile private var catalogCache: List<VodAsset>? = null
 
     // Cachés en memoria con TTL para ficha, temporadas y búsqueda: abrir una ficha,
     // volver del reproductor o cambiar de pestaña repetía los mismos POSTs al portal.
@@ -241,7 +250,8 @@ public class XuperRepository(
         host: String, ruta: String, cuerpo: String, clave: String,
         apk: String, version: String, spkgVer: String,
     ): String {
-        val resultado = httpEngine.post(
+        val resultado = portalQueue.execute(urgent = true) {
+            httpEngine.post(
             "https://$host$ruta",
             buildMap {
                 put("user-agent", "okhttp/3.12.12")
@@ -256,7 +266,8 @@ public class XuperRepository(
                 putAll(portalTraceHeaders())
             },
             cuerpo.encodeToByteArray(),
-        )
+            )
+        }
         val texto = resultado.bodyText
         val codigo = returnCodeRegex.find(texto)?.groupValues?.get(1)
         if (codigo != null && codigo != "0") {
@@ -270,8 +281,8 @@ public class XuperRepository(
 
     /** Canales en vivo (cacheados en memoria, con recuperación de kick). */
     suspend fun liveChannels(): List<Channel> = stateMutex.withLock {
-        liveChannelsCache ?: sessionManager.withKickRetry { s ->
-            client.liveData(s.account).also { liveChannelsCache = it }
+        liveChannelsCache.get(CACHE_KEY) ?: sessionManager.withKickRetry { s ->
+            client.liveData(s.account).also { liveChannelsCache.put(CACHE_KEY, it) }
         }
     }
 
@@ -319,9 +330,9 @@ public class XuperRepository(
 
     /** Filas del home VOD (cacheadas en memoria, con recuperación de kick). */
     suspend fun homeRows(): NextColumnsData = stateMutex.withLock {
-        homeCache ?: sessionManager.withKickRetry { s ->
+        homeCache.get(CACHE_KEY) ?: sessionManager.withKickRetry { s ->
             client.nextColumns(s.account).let { CatalogGrouping.normalizeHome(it) }
-        }.also { homeCache = it }
+        }.also { homeCache.put(CACHE_KEY, it) }
     }
 
     /** Filtra el pool del home por tipo de programa (movie / teleplay). */
@@ -347,7 +358,7 @@ public class XuperRepository(
      * Películas/Series/Kids/Anime tengan más contenido y variedad.
      */
     suspend fun catalogAssets(): List<VodAsset> {
-        catalogCache?.let { return it }
+        catalogCache.get(CACHE_KEY)?.let { return it }
         val merged = linkedMapOf<String, VodAsset>()
         homeAssets().forEach { merged[it.contentId] = it }
         for (page in 1..4) {
@@ -357,7 +368,7 @@ public class XuperRepository(
             data.recommendList.asSequence().flatMap { it.assetList.asSequence() }.forEach { merged[it.contentId] = it }
             if ((data.recommendList.size) < 1) break
         }
-        return merged.values.toList().also { catalogCache = it }
+        return merged.values.toList().also { catalogCache.put(CACHE_KEY, it) }
     }
 
     /**
@@ -529,8 +540,8 @@ suspend fun episodiosDeTemporada(
         sessionManager.withKickRetry { s -> client.columnContents(s.account, columnId) }
 
     private suspend fun slb(): SlbInfo = stateMutex.withLock {
-        slbCache ?: sessionManager.withKickRetry { s ->
-            client.slbInfo(s.account).also { slbCache = it }
+        slbCache.get(CACHE_KEY) ?: sessionManager.withKickRetry { s ->
+            client.slbInfo(s.account).also { slbCache.put(CACHE_KEY, it) }
         }
     }
 
@@ -614,7 +625,20 @@ suspend fun episodiosDeTemporada(
                         license = it.license,
                     )
                 },
-            )
+            ) {
+                // Renovación real si el CDN insiste en 403/409 tras re-firmar.
+                runCatching {
+                    kotlinx.coroutines.runBlocking {
+                        liveCandidates(channel)?.second?.map {
+                            com.xuperclean.core.LiveCdnSource(
+                                playlistUrl = it.playlistUrl,
+                                authBase = it.authBase,
+                                license = it.license,
+                            )
+                        }
+                    }
+                }.getOrNull()
+            }
         }.getOrNull() ?: return null
         return LiveStream(title = titulo, url = url, headers = emptyMap(), isLive = true)
     }
@@ -705,6 +729,9 @@ suspend fun episodiosDeTemporada(
     private companion object {
         /** TTL de las cachés del árbol LIVE: 10 min (las IP del portal rotan). */
         const val LIVE_CACHE_TTL_MS = 600_000L
+        /** TTL del SLB de sesión: 5 min, como el cliente original. */
+        const val SLB_CACHE_TTL_MS = 300_000L
+        const val CACHE_KEY = "single"
         /** Máximo de categorías LIVE cacheadas (LRU por acceso). */
         const val LIVE_COLUMN_CACHE_MAX = 24
     }
