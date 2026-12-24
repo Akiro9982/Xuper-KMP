@@ -417,6 +417,49 @@ Cada versión publicada tiene su propia entrada en este archivo y su propio rele
 en GitHub. Las notas detalladas por canal se generan a partir de los mensajes de
 commit; aquí se resume lo realizado en cada lanzamiento.
 
+### v0.3.7 — 2026-12-24
+
+**Los tres canales (core)**
+- Proxy del directo endurecido: calibración del reloj por host con el header
+  `Date` del CDN para corregir `start_moment` y evitar los 409 por reloj
+  desfasado; reintento re-firmando ante 401/403/409/451; renovación de fuentes y
+  token a través de `liveCandidates` si el CDN insiste en rechazar la firma;
+  inserción de `#EXT-X-DISCONTINUITY` al rotar de CDN a mitad de reproducción;
+  segmentos en paralelo (si el CDN tarda, se lanza un intento de respaldo y gana
+  el primero que responda); y reanudación por rangos (`Range: bytes=...`) sin
+  cerrar la respuesta si un segmento se corta a mitad.
+- DoH preferente: la resolución de portal y CDN usa primero DNS-over-HTTPS con
+  varios proveedores (Cloudflare, Google y AdGuard), con IPs fijas de arranque y
+  TLS validado contra el nombre real; el DNS del sistema queda solo como
+  respaldo si todos los DoH fallan. Caché de 5 minutos para DoH y de 1 minuto
+  para el respaldo.
+- Cola del portal: las peticiones pasan por una cola con ritmo de 450 ms entre
+  envíos, vía urgente para sesión/SLB/directo/reproducción, deduplicación de
+  peticiones idénticas en vuelo y watchdog de 12 segundos que libera el turno y
+  pasa al host siguiente en vez de bloquear la app. La recuperación de versión
+  (`aceptaBuild`) queda fuera de la cola.
+- Cachés con TTL real: `ExpiringCache` con caducidad y límite LRU sustituye a
+  las cachés sin vencimiento del SLB, canales, home y catálogo. El SLB dura 5
+  minutos y se limpia al refrescar la sesión; canales, home y catálogo duran 10
+  minutos.
+
+**Escritorio (diagnóstico)**
+- `Diagnose` (sección E) muestra el diagnóstico por capas de cada host: DNS del
+  sistema frente a DoH, conexión TCP al 443 y handshake TLS con validación de
+  certificado y SNI real.
+
+**Pruebas**
+- `LiveHlsProxyHardeningTest`, `LiveCdnClockTest` y nuevas pruebas de
+  `LivePlaylistPolicyTest`: reloj y 409, renovación de token, discontinuidad al
+  rotar de CDN, segmentos paralelos y reanudación por rangos.
+- `DohDnsTest`: DoH preferente, cambio de proveedor, respaldo del sistema y
+  respuestas sin registros.
+- `PortalRequestQueueTest`: ritmo, vía urgente, watchdog y deduplicación.
+- `ExpiringCacheTest`: caducidad y límite de entradas.
+- `NetworkDiagnosticsTest`: clasificación DNS, capas TCP/TLS y caso sin
+  resolución.
+- `:core:jvmTest` (189) y `:desktop:test` (18) en verde.
+
 ### v0.3.6 — 2026-12-24
 
 **Los tres canales (core)**
