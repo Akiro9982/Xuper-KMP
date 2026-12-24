@@ -14,7 +14,23 @@ public sealed class XuperException(public val returnCode: String, message: Strin
     public class Kick(returnCode: String, message: String) : XuperException(returnCode, message)
 
     /** Otro error del portal (parámetros, columna inexistente...). */
-    public class Portal(returnCode: String, message: String) : XuperException(returnCode, message)
+    public class Portal(returnCode: String, message: String) : XuperException(returnCode, message) {
+        /**
+         * El portal también expulsa sesiones con códigos no documentados o mensajes
+         * localizados: salvo los errores de contenido conocidos, un rechazo del portal
+         * merece un refresco de sesión y un reintento antes de rendirse.
+         */
+        public val possiblySessionError: Boolean
+            get() = returnCode !in NON_SESSION_CODES
+    }
+
+    /** Un error que un refresco de sesión no arregla (columna inexistente, etc.). */
+    public val esReintentableTrasRefresco: Boolean
+        get() = when (this) {
+            is Kick -> true
+            is Portal -> possiblySessionError
+            is Protocol, is VersionRetired -> false
+        }
 
     /** Respuesta inesperada del portal (falta un campo obligatorio). */
     public class Protocol(message: String) : XuperException("protocolo", message)
@@ -31,10 +47,16 @@ public sealed class XuperException(public val returnCode: String, message: Strin
         /** Códigos observados que implican sesión/token expirado o sustituido. */
         public val KICK_CODES: Set<String> = setOf(
             "aaa100080", // snToken caducado
+            "aaa100082", // dispositivo vinculado a cuenta / sn no sirve
+            "aaa100027", // no logueado
+            "aaa100028", // sesión expulsada
             "portal200004",
             "portal200003",
             "401", "403", "409",
         )
+
+        /** Errores del portal que un refresco de sesión no resuelve. */
+        public val NON_SESSION_CODES: Set<String> = setOf("portal100002")
     }
 }
 

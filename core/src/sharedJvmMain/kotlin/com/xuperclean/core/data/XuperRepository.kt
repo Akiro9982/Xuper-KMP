@@ -99,9 +99,13 @@ public class XuperRepository(
 
     /** Registro del terminal (una sola vez) y sincronización del SN con la identidad. */
     private val nexus by lazy {
-        NexusPortal(config, identityStore) { host, ruta, cuerpo, clave, apk, version, spkg ->
+        NexusPortal(config, identityStore, post = { host, ruta, cuerpo, clave, apk, version, spkg ->
             portalPost(host, ruta, cuerpo, clave, apk, version, spkg)
-        }
+        }, hostsFor = { host ->
+            // El host pedido primero y el resto de hosts del portal como respaldo:
+            // si el de registro está caído, se intenta en los demás.
+            (listOf(host) + config.portalHosts).distinct()
+        })
     }
 
     private suspend fun asegurarIdentidad() {
@@ -530,19 +534,36 @@ suspend fun episodiosDeTemporada(
         }
     }
 
-    /** Streams de un canal en vivo, el primero es el preferido (fallback de CDN). */
+    /**
+     * Streams de un canal en vivo, el primero es el preferido (fallback de CDN).
+     *
+     * El SLB se pide al abrir con el código del canal (`liveCodeList=[channelCode]`): el
+     * portal publica los hosts de ESA señal y la `main_addr` rota; reutilizar el SLB de
+     * sesión viejo deja hosts caducados que responden 403. Si la consulta por canal falla,
+     * se cae al SLB cacheado de sesión.
+     */
     suspend fun liveStreams(channel: Channel): List<LiveStream> {
         val addr = StreamBuilder.pickLiveAddress(channel) ?: return emptyList()
-        val license = addr.license ?: return emptyList()
+        val license = addr.license?.takeIf { it.isNotBlank() } ?: return emptyList()
         val tag = addr.tag ?: "free"
-        return StreamBuilder.liveCdnCandidates(slb().cdnList, tag).mapNotNull { cdn ->
-            val auth = cdn.urlList.firstOrNull { it.tag == tag }?.url
+        val slbCanal = runCatching {
+            sessionManager.withKickRetry { s ->
+                client.slbInfo(s.account, liveCodes = listOf(channel.channelCode))
+            }
+        }.getOrNull() ?: slb()
+        val momento = System.currentTimeMillis()
+        return StreamBuilder.liveCdnCandidates(slbCanal.cdnList, tag).mapNotNull { cdn ->
+            // Cada CDN con SU authBase: primero la entrada cfl del tag pedido, luego la del tag
+            // y por último la primera cfl o la primera que haya.
+            val auth = cdn.urlList.firstOrNull { it.tag == tag && StreamBuilder.isCflAuth(it.url) }?.url
+                ?: cdn.urlList.firstOrNull { it.tag == tag }?.url
+                ?: cdn.urlList.firstOrNull { StreamBuilder.isCflAuth(it.url) }?.url
                 ?: cdn.urlList.firstOrNull()?.url
                 ?: return@mapNotNull null
             LiveStream(
                 title = channel.alias ?: channel.name,
                 url = StreamBuilder.liveM3u8Url(cdn, addr.playCode),
-                headers = StreamBuilder.liveHeaders(auth, license),
+                headers = StreamBuilder.liveHeaders(auth, license, startMomentMs = momento),
                 isLive = true,
             )
         }.distinctBy { it.url.substringAfter("//").substringBefore('/') }
@@ -592,7 +613,8 @@ suspend fun episodiosDeTemporada(
             sondeos.forEach { it.cancel() }
             encontrado
         }
-        return if (primero <= 0) opciones else opciones.drop(primero) + opciones.take(primero)
+        val ordenadas = StreamBuilder.h264FirstFallbacks(opciones) { it.variant.encodeFormat }
+        return if (primero <= 0) ordenadas else ordenadas.drop(primero) + ordenadas.take(primero)
     }
 
     /** Pistas de subtítulo del ticket (todos los episodios, sin duplicados). */

@@ -242,9 +242,13 @@ private suspend fun directo() {
         val t = System.currentTimeMillis()
         val r = runCatching {
             NetProvider.okHttpClient.newCall(Request.Builder().url(seg).apply { hdrSeg.forEach { (k, v) -> header(k, v) } }.build())
-                .execute().use { resp -> resp.code to (resp.body?.bytes()?.size ?: 0) }
-        }.getOrElse { -1 to 0 }
-        println("    seg[$i] ${System.currentTimeMillis() - t}ms http=${r.first} bytes=${r.second}")
+                .execute().use { resp ->
+                    val cuerpo = resp.body?.bytes() ?: ByteArray(0)
+                    val error = if (resp.code !in 200..299) " cuerpo=${textoBreve(String(cuerpo))}" else ""
+                    resp.code to (cuerpo.size to error)
+                }
+        }.getOrElse { -1 to (0 to " error=${it.message}") }
+        println("    seg[$i/${ventana.size}] ${System.currentTimeMillis() - t}ms http=${r.first} bytes=${r.second.first}${r.second.second}")
     }
 }
 
@@ -263,12 +267,18 @@ private suspend fun leerSegmentos(url: String, headers: Map<String, String>): Li
         .execute().use { r -> r.body?.string()?.lineSequence()?.filter { it.startsWith("http") }?.toList() ?: emptyList() }
 }.getOrDefault(emptyList())
 
+private fun textoBreve(texto: String, max: Int = 180): String =
+    texto.trim().replace(Regex("\\s+"), " ").take(max)
+
 private fun medirPlaylist(url: String, headers: Map<String, String>): String {
     val t0 = System.currentTimeMillis()
     val texto = runCatching {
         NetProvider.okHttpClient.newCall(Request.Builder().url(url).apply { headers.forEach { (k, v) -> header(k, v) } }.build())
-            .execute().use { r -> if (!r.isSuccessful) return "HTTP ${r.code}"; r.body?.string() ?: return "cuerpo vacío" }
-    }.getOrElse { return "ERROR ${it.message}" }
+            .execute().use { r ->
+                if (!r.isSuccessful) return "HTTP ${r.code} ${System.currentTimeMillis() - t0}ms cuerpo=${textoBreve(r.body?.string().orEmpty())}"
+                r.body?.string() ?: return "cuerpo vacío (${System.currentTimeMillis() - t0}ms)"
+            }
+    }.getOrElse { return "ERROR ${it.message} (${System.currentTimeMillis() - t0}ms)" }
     val ms = System.currentTimeMillis() - t0
     val segs = texto.lineSequence().filter { it.startsWith("http") }.take(4).toList()
     if (segs.isEmpty()) return "playlist sin segmentos (${ms}ms)"

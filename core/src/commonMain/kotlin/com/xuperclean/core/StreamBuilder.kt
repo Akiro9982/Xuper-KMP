@@ -24,11 +24,34 @@ public object StreamBuilder {
         return "http://$host/live/$playCode.m3u8"
     }
 
-    public fun liveHeaders(cdnAuthUrl: String, license: String): Map<String, String> = mapOf(
+    /**
+     * `Content-Auth` firmado para el directo: al querystring `cfl` del portal se le añaden
+     * `sign2_method=sign_o3`, `instance=0`, `start_moment` y `sign2` (MD5 propio del cliente,
+     * calculado en el aparato con el `token` del propio querystring).
+     *
+     * Si la URL no trae `token` se devuelve tal cual: no hay nada que firmar.
+     */
+    public fun liveContentAuth(cdnAuthUrl: String, startMomentMs: Long): String {
+        val token = CdnAuthParams(cdnAuthUrl)["token"].orEmpty()
+        if (token.isBlank()) return cdnAuthUrl
+        val sign2 = TweakedMd5.signO3(token, startMomentMs)
+        return "$cdnAuthUrl&sign2_method=sign_o3&instance=0" +
+            "&start_moment=$startMomentMs&sign2=$sign2"
+    }
+
+    /**
+     * Cabeceras del canal en vivo. Con [startMomentMs] se firma `Content-Auth` (respaldo
+     * local); sin él se entrega el querystring del portal sin tocar, como hasta ahora.
+     */
+    public fun liveHeaders(
+        cdnAuthUrl: String,
+        license: String,
+        startMomentMs: Long? = null,
+    ): Map<String, String> = mapOf(
         "App" to "com.android.msandroid",
         "App-Version" to "49902",
         "User-Agent" to "Ranger/4.9.4-17294ac0",
-        "Content-Auth" to cdnAuthUrl,
+        "Content-Auth" to (startMomentMs?.let { liveContentAuth(cdnAuthUrl, it) } ?: cdnAuthUrl),
         "Content-License" to license,
     )
 
@@ -36,6 +59,11 @@ public object StreamBuilder {
      * Elige el mejor CDN para live: preferir cdn_type "4" (CloudFlare) con el mismo tag
      * de la variante; si no, el primero con tag "live".
      */
+    /** `sign_type=cfl` exacto dentro del querystring de auth (no basta un prefijo parecido). */
+    public fun isCflAuth(url: String): Boolean = url.substringAfterLast('?')
+        .split('&')
+        .any { it.trim() == "sign_type=cfl" }
+
     public fun pickLiveCdn(cdns: List<CdnEntry>, variantTag: String? = null): CdnEntry? =
         liveCdnCandidates(cdns, variantTag).firstOrNull()
 
@@ -56,9 +84,35 @@ public object StreamBuilder {
             }
     }
 
-    public fun pickLiveAddress(channel: com.xuperclean.core.model.Channel): LiveAddress? =
-        channel.liveAddressList.firstOrNull { it.tag == "free" }
-            ?: channel.liveAddressList.firstOrNull()
+    /**
+     * Variante del canal para reproducir: se emparejan `playCode` y `license` del MISMO
+     * elemento (`liveAddressList`), porque la licencia autoriza una sola señal. Se prefieren
+     * las completas (código y licencia) y, entre ellas, la marcada `free`; si no hay ninguna
+     * completa, sirve la primera con licencia y luego la primera a secas.
+     */
+    public fun pickLiveAddress(channel: com.xuperclean.core.model.Channel): LiveAddress? {
+        val lista = channel.liveAddressList
+        if (lista.isEmpty()) return null
+        val completas = lista.filter { it.playCode.isNotBlank() && !it.license.isNullOrBlank() }
+        completas.firstOrNull { it.tag == "free" }?.let { return it }
+        completas.firstOrNull()?.let { return it }
+        val conLicencia = lista.filter { !it.license.isNullOrBlank() }
+        conLicencia.firstOrNull { it.tag == "free" }?.let { return it }
+        conLicencia.firstOrNull()?.let { return it }
+        return lista.firstOrNull { it.tag == "free" } ?: lista.first()
+    }
+
+    /**
+     * Orden de respaldo de fuentes VOD: la primera se queda como está (elección de
+     * calidad actual) y, si el reproductor falla, las copias `h264` se prueban antes que
+     * las demás. Corrige pantallas negras con HEVC sin cambiar la fuente inicial.
+     */
+    public fun <T> h264FirstFallbacks(items: List<T>, encodeFormatOf: (T) -> String?): List<T> {
+        if (items.size <= 1) return items
+        val resto = items.drop(1)
+        val esH264 = { item: T -> encodeFormatOf(item).equals("h264", ignoreCase = true) }
+        return listOf(items.first()) + resto.filter(esH264) + resto.filterNot(esH264)
+    }
 
     // ---------------------------------------------------------------- VOD
 

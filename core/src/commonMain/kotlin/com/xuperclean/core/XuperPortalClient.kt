@@ -53,6 +53,16 @@ public class XuperPortalClient(
     /** Se invoca cuando la recuperación cambia valores de conexión, para persistirlos. */
     public var onProfileChanged: ((PortalProfile) -> Unit)? = null
 
+    /** Último host que contestó bien; se prueba primero para no pagar timeouts de hosts muertos. */
+    @Volatile
+    private var preferredHost: String? = null
+
+    private fun hostOrder(): List<String> {
+        val preferido = preferredHost ?: return config.portalHosts
+        if (preferido !in config.portalHosts) return config.portalHosts
+        return listOf(preferido) + config.portalHosts.filter { it != preferido }
+    }
+
     private fun portalHeaders(portalCode: String? = null): Map<String, String> = buildMap {
         put("apk", config.appId)
         put("apkVer", config.apkVerHeader)
@@ -78,7 +88,7 @@ public class XuperPortalClient(
     ): JsonObject {
         val body = codec.encryptBody(bean, portalCode)
         var last: Exception? = null
-        for (host in config.portalHosts) {
+        for (host in hostOrder()) {
             try {
                 val r = http.post("https://$host$path", portalHeaders(), body.encodeToByteArray())
                 if (r.status !in 200..299) {
@@ -86,8 +96,11 @@ public class XuperPortalClient(
                     continue
                 }
                 try {
-                    return codec.decodeResponse(r.bodyText)
+                    val decoded = codec.decodeResponse(r.bodyText)
+                    preferredHost = host
+                    return decoded
                 } catch (e: XuperException) {
+                    preferredHost = host
                     if (reintentarVersion && e.returnCode == VERSION_RETIRED_CODE) {
                         if (recoverConnection()) {
                             return postOnce(path, bean, portalCode, reintentarVersion = false)
@@ -337,13 +350,16 @@ public class XuperPortalClient(
         }
         val cuerpo = codec.encryptBody(bean, "")
         val cabeceras = portalHeaders().toMutableMap().apply { put("apkVer", build.toString()) }
-        val host = config.portalHosts.firstOrNull() ?: return false
-        return runCatching {
-            val r = http.post("https://$host/api/portalCore/v8/active", cabeceras, cuerpo.encodeToByteArray())
-            if (r.status !in 200..299) return@runCatching false
-            val raiz = codec.json.parseToJsonElement(r.bodyText) as? JsonObject ?: return@runCatching false
-            (raiz.str("returnCode") ?: "0") == "0"
-        }.getOrDefault(false)
+        for (host in hostOrder()) {
+            val ok = runCatching {
+                val r = http.post("https://$host/api/portalCore/v8/active", cabeceras, cuerpo.encodeToByteArray())
+                if (r.status !in 200..299) return@runCatching false
+                val raiz = codec.json.parseToJsonElement(r.bodyText) as? JsonObject ?: return@runCatching false
+                (raiz.str("returnCode") ?: "0") == "0"
+            }.getOrDefault(false)
+            if (ok) return true
+        }
+        return false
     }
 
     private fun dataOf(root: JsonObject): JsonObject =
@@ -368,15 +384,22 @@ public class XuperPortalClient(
         return codec.json.decodeFromJsonElement(ActiveData.serializer(), dataOf(post("/api/portalCore/v8/active", bean, "")))
     }
 
-    /** POST /api/portalCore/v15/getSlbInfo — CDNs (live/vod/record) y play_params. */
-    public suspend fun slbInfo(session: ActiveData): SlbInfo {
+    /**
+     * POST /api/portalCore/v15/getSlbInfo — CDNs (live/vod/record) y play_params.
+     *
+     * Para el directo se pasa el código del canal en [liveCodes]: el portal devuelve los
+     * hosts y tokens de ESA señal. Vacío = comportamiento general (`<portalCode>_live`).
+     */
+    public suspend fun slbInfo(session: ActiveData, liveCodes: List<String>? = null): SlbInfo {
+        val codigos = liveCodes?.filter { it.isNotBlank() }?.takeIf { it.isNotEmpty() }
+            ?: listOf(session.portalCode + "_live")
         val bean = buildJsonObject {
             put("appParams", "")
             put("appVer", config.apkVersion)
             put("encMediaSupported", 1)
             put("hasPay", session.hasPay ?: "0")
             put("lang", config.language)
-            put("liveCodeList", JsonArray(listOf(kotlinx.serialization.json.JsonPrimitive(session.portalCode + "_live"))))
+            put("liveCodeList", JsonArray(codigos.map { kotlinx.serialization.json.JsonPrimitive(it) }))
             put("pipFlag", "0")
             put("reserve1", config.reserve1)
             put("type", "merge")

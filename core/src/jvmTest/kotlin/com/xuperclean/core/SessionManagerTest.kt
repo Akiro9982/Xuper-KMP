@@ -42,7 +42,11 @@ class SessionManagerTest {
     }
 
     /** Motor falso: cuenta llamadas active y puede devolver kick configurable. */
-    private class FakeEngine(var activeCalls: Int = 0, var kickActive: Boolean = false) : HttpEngine {
+    private class FakeEngine(
+        var activeCalls: Int = 0,
+        var kickActive: Boolean = false,
+        var slbRaw: String? = null,
+    ) : HttpEngine {
         val slbCalls = intArrayOf(0)
         override suspend fun post(url: String, headers: Map<String, String>, body: ByteArray): HttpResult {
             return when {
@@ -54,7 +58,7 @@ class SessionManagerTest {
                 }
                 "getSlbInfo" in url -> {
                     slbCalls[0]++
-                    HttpResult(200, emptyMap(), root(slbJson()).encodeToByteArray())
+                    HttpResult(200, emptyMap(), root(slbRaw ?: slbJson()).encodeToByteArray())
                 }
                 else -> fail("endpoint inesperado: $url")
             }
@@ -140,5 +144,91 @@ class SessionManagerTest {
             "ok2"
         }
         assertEquals(3, engine.activeCalls)
+    }
+
+    @Test
+    fun `un error de portal desconocido refresca la sesion y reintenta una vez`() = runTest {
+        val engine = FakeEngine()
+        val now = longArrayOf(1_000_000)
+        val sm = manager(engine, now)
+        sm.ensureValid()
+        assertEquals(1, engine.activeCalls)
+
+        var intentos = 0
+        val r = sm.withKickRetry { s ->
+            intentos++
+            if (intentos == 1) throw XuperException.Portal("portal999999", "sesión expulsada sin código conocido")
+            s.account.userToken
+        }
+        assertEquals("tok-2", r)
+        assertEquals(2, intentos)
+        assertEquals(2, engine.activeCalls)
+    }
+
+    @Test
+    fun `un error de contenido no refresca la sesion`() = runTest {
+        val engine = FakeEngine()
+        val now = longArrayOf(1_000_000)
+        val sm = manager(engine, now)
+        sm.ensureValid()
+        assertEquals(1, engine.activeCalls)
+
+        val r = runCatching {
+            sm.withKickRetry { throw XuperException.Portal("portal100002", "columna inexistente") }
+        }
+        assertTrue(r.isFailure)
+        assertTrue(r.exceptionOrNull() is XuperException.Portal)
+        assertEquals(1, engine.activeCalls)
+    }
+
+    @Test
+    fun `el slb vence antes del refresco preventivo si el token trae expired cercano`() = runTest {
+        val now = longArrayOf(1_700_000_000_000L)
+        val expirado = (now[0] / 1000) + 600 // 10 min: menos margen de 5 min => 5 min de vida
+        val slb = enc(buildJsonObject {
+            put("cdn_list", Json.parseToJsonElement(
+                """[{"main_addr":"http://cdn.test","cdn_type":"4","tag":"live","url_list":[{"tag":"free","url":"a=1&expired=$expirado&token=AB"}]}]"""
+            ))
+            put("invalidTime", "14400")
+        })
+        val engine = FakeEngine(slbRaw = slb)
+        val sm = manager(engine, now)
+        val s1 = sm.ensureValid()
+        assertEquals(1, engine.activeCalls)
+        // 5 minutos de vida reales (600s - 300s de margen), no 30 min.
+        assertEquals(now[0] + 300_000L, s1.expiresAtMs)
+
+        now[0] += 4 * 60_000
+        sm.ensureValid()
+        assertEquals(1, engine.activeCalls)
+        now[0] += 2 * 60_000
+        sm.ensureValid()
+        assertEquals(2, engine.activeCalls)
+    }
+
+    @Test
+    fun `invalidTime manda cuando es menor que el refresco configurado`() = runTest {
+        val now = longArrayOf(1_700_000_000_000L)
+        val slb = enc(buildJsonObject {
+            put("cdn_list", Json.parseToJsonElement(
+                """[{"main_addr":"http://cdn.test","cdn_type":"4","tag":"live","url_list":[{"tag":"free","url":"a=1"}]}]"""
+            ))
+            put("invalidTime", "600")
+        })
+        val engine = FakeEngine(slbRaw = slb)
+        val sm = manager(engine, now)
+        val s1 = sm.ensureValid()
+        assertEquals(now[0] + 600_000L, s1.expiresAtMs)
+        assertEquals(600_000L, s1.expiresAtMs - s1.refreshedAtMs)
+    }
+
+    @Test
+    fun `los codigos de sesion nuevos se clasifican como kick`() {
+        listOf("aaa100027", "aaa100028", "aaa100082").forEach { codigo ->
+            assertTrue(XuperException.of(codigo, "x") is XuperException.Kick, codigo)
+        }
+        val portal = XuperException.of("portal999999", "x")
+        assertTrue(portal is XuperException.Portal)
+        assertTrue(portal.esReintentableTrasRefresco)
     }
 }

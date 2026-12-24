@@ -22,9 +22,33 @@ public class NexusPortal(
     private val store: IdentityStore,
     private val post: suspend (host: String, path: String, body: String, key: String,
                               apk: String, apkVer: String, spkgVer: String) -> String,
+    /**
+     * Hosts que se prueban para una petición, en orden. Por defecto solo el indicado;
+     * el repositorio pasa el host pedido y el resto de hosts del portal como respaldo.
+     */
+    private val hostsFor: (String) -> List<String> = { listOf(it) },
 ) {
     private val mutex = Mutex()
     private var identity: PortalIdentity? = null
+
+    /** Primer host que contesta; los rechazos del portal no se reintentan en otro host. */
+    private suspend fun postWithFailover(
+        host: String, path: String, body: String, key: String,
+        apk: String, apkVer: String, spkgVer: String,
+    ): String {
+        var ultimo: Exception? = null
+        val candidatos = hostsFor(host).distinct()
+        for (candidato in candidatos) {
+            try {
+                return post(candidato, path, body, key, apk, apkVer, spkgVer)
+            } catch (e: XuperException) {
+                throw e
+            } catch (e: Exception) {
+                ultimo = e
+            }
+        }
+        throw ultimo ?: IllegalStateException("sin hosts para $path")
+    }
 
     public suspend fun identity(): PortalIdentity = mutex.withLock {
         identity ?: (store.load() ?: IdentityFactory.fresh()).also {
@@ -56,7 +80,7 @@ public class NexusPortal(
         }
 
         val sello = sello(actual)
-        val respuestaToken = post(
+        val respuestaToken = postWithFailover(
             config.registrationHost, "/api/portalCore/v3/snToken",
             XuperCrypto.encryptRequest(sello, config.registrationKey),
             config.registrationKey, config.registrationAppId,
@@ -82,7 +106,7 @@ public class NexusPortal(
             append(",\"sn\":\"").append(sn).append('"')
             append(",\"drmId\":\"\"}")
         }
-        val respuesta = post(
+        val respuesta = postWithFailover(
             config.registrationHost, "/api/portalCore/v8/active",
             XuperCrypto.encryptRequest(registro, config.registrationKey),
             config.registrationKey, config.registrationAppId,
@@ -128,7 +152,7 @@ public class NexusPortal(
             append(",\"drmId\":\"\",\"sdkVer\":").append(config.sdkVer)
             append(",\"portalCode\":\"\"}")
         }
-        val respuesta = post(
+        val respuesta = postWithFailover(
             config.portalHosts.first(), "/api/portalCore/v8/active",
             XuperCrypto.encryptRequest(cuerpo, config.portalKey),
             config.portalKey, config.appId, config.apkVerHeader, config.spkgVer,

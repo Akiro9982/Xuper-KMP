@@ -5,6 +5,7 @@ import com.xuperclean.core.model.CdnUrl
 import com.xuperclean.core.model.Channel
 import com.xuperclean.core.model.LiveAddress
 import com.xuperclean.core.model.MovieVariant
+import com.xuperclean.core.model.CdnAuthParams
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
@@ -98,6 +99,14 @@ class StreamBuilderTest {
     }
 
     @Test
+    fun `detecta sign_type cfl exacto en el auth del cdn`() {
+        assertTrue(StreamBuilder.isCflAuth(cdnLive.urlList[0].url))
+        assertTrue(StreamBuilder.isCflAuth("sign_type=cfl&token=AB"))
+        assertTrue(!StreamBuilder.isCflAuth("sign_type=cflx&token=AB"))
+        assertTrue(!StreamBuilder.isCflAuth("link=cf&a=sign_type=cfl"))
+    }
+
+    @Test
     fun `eleccion de canal y licencia`() {
         val ch = Channel(
             channelCode = "cyx_x",
@@ -110,5 +119,57 @@ class StreamBuilderTest {
         val addr = StreamBuilder.pickLiveAddress(ch)
         assertNotNull(addr)
         assertEquals("p1", addr.playCode)
+        assertEquals("L1", addr.license)
+    }
+
+    @Test
+    fun `la direccion live empareja playCode y licencia del mismo elemento`() {
+        val ch = Channel(
+            channelCode = "cyx_x",
+            name = "Test",
+            liveAddressList = listOf(
+                LiveAddress(playCode = "", tag = "free", license = "L0"),
+                LiveAddress(playCode = "p1", tag = "free", license = ""),
+                LiveAddress(playCode = "p2", tag = "pay", license = "L2"),
+            ),
+        )
+        val addr = StreamBuilder.pickLiveAddress(ch)
+        assertNotNull(addr)
+        assertEquals("p2", addr.playCode)
+        assertEquals("L2", addr.license)
+    }
+
+    @Test
+    fun `Content-Auth firmado añade sign2 y conserva el querystring del portal`() {
+        val auth = cdnLive.urlList[0].url
+        val momento = 1_786_228_951_248L
+        val firmado = StreamBuilder.liveContentAuth(auth, momento)
+        assertTrue(firmado.startsWith(auth))
+        assertTrue(firmado.contains("&sign2_method=sign_o3&instance=0&start_moment=$momento&sign2="))
+        val token = CdnAuthParams(auth)["token"]!!
+        assertTrue(firmado.endsWith("sign2=${TweakedMd5.signO3(token, momento)}"))
+        // Sin token no se agrega nada.
+        assertEquals("sign_type=cfl", StreamBuilder.liveContentAuth("sign_type=cfl", momento))
+    }
+
+    @Test
+    fun `cabeceras live sin momento conservan Content-Auth intacto`() {
+        val auth = cdnLive.urlList[0].url
+        val lic = "lic"
+        assertEquals(auth, StreamBuilder.liveHeaders(auth, lic)["Content-Auth"])
+        val firmado = StreamBuilder.liveHeaders(auth, lic, startMomentMs = 123L)["Content-Auth"]!!
+        assertTrue(firmado != auth && firmado.contains("sign2=" ))
+    }
+
+    @Test
+    fun `las copias h264 quedan como respaldo antes que las demas sin mover la primera`() {
+        val items = listOf("hevc-1", "hevc-2", "h264-1", "hevc-3", "h264-2")
+        val formatos = mapOf(
+            "hevc-1" to "h265", "hevc-2" to "h265", "hevc-3" to "h265",
+            "h264-1" to "h264", "h264-2" to "H264",
+        )
+        val orden = StreamBuilder.h264FirstFallbacks(items) { formatos[it] }
+        assertEquals("hevc-1", orden.first())
+        assertEquals(listOf("h264-1", "h264-2"), orden.drop(1).take(2))
     }
 }

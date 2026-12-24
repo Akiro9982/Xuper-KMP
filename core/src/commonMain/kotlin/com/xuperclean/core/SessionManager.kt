@@ -12,6 +12,8 @@ public class Session(
     public val account: ActiveData,
     public val slb: SlbInfo,
     public val refreshedAtMs: Long,
+    /** Momento (ms) en que el SLB/token deja de valer; antes de esto la sesión se refresca. */
+    public val expiresAtMs: Long = Long.MAX_VALUE,
 )
 
 /**
@@ -58,7 +60,10 @@ public class SessionManager(
         var s = ensureValid()
         try {
             return block(s)
-        } catch (e: XuperException.Kick) {
+        } catch (e: XuperException) {
+            // Un kick, o un error de portal que puede ser una sesión expulsada con código
+            // desconocido: se refresca una vez y se reintenta. Errores de contenido no.
+            if (!e.esReintentableTrasRefresco) throw e
             val now = nowMs()
             require(now - lastKickAt >= KICK_DEBOUNCE_MS || lastKickAt == 0L) {
                 "kick reiterado: posible problema de sesión subyacente"
@@ -72,7 +77,7 @@ public class SessionManager(
     private var lastKickAt: Long = 0
 
     private fun isStale(s: Session): Boolean =
-        nowMs() - s.refreshedAtMs >= config.refreshMinutes * 60_000
+        nowMs() - s.refreshedAtMs >= config.refreshMinutes * 60_000 || nowMs() >= s.expiresAtMs
 
     private suspend fun refreshLocked(): Session {
         preparar()
@@ -80,7 +85,13 @@ public class SessionManager(
         val account = client.active()
         require(account.portalCode.isNotEmpty()) { "active no devolvió portalCode" }
         val slb = client.slbInfo(account)
-        val s = Session(account, slb, nowMs())
+        val now = nowMs()
+        val s = Session(
+            account = account,
+            slb = slb,
+            refreshedAtMs = now,
+            expiresAtMs = now + slbLifetimeMs(slb, now, config.refreshMinutes),
+        )
         session = s
         onRefreshed(s)
         return s
@@ -88,5 +99,30 @@ public class SessionManager(
 
     public companion object {
         public const val KICK_DEBOUNCE_MS: Long = 60_000
+
+        /** Margen antes del vencimiento real del token (ms). */
+        public const val TOKEN_MARGIN_MS: Long = 5 * 60_000L
+
+        /** Refresco mínimo aunque el token ya esté vencido: evita bucles de refresco. */
+        public const val MIN_LIFETIME_MS: Long = 30_000L
+
+        /**
+         * Cuánto vale el SLB: el menor entre el refresco preventivo, el `invalidTime`
+         * que declara el portal y el `expired=` de cada `Content-Auth`, con 5 minutos
+         * de margen.
+         */
+        public fun slbLifetimeMs(slb: SlbInfo, nowMs: Long, refreshMinutes: Long): Long {
+            val configurado = refreshMinutes * 60_000L
+            val declarado = slb.invalidTime?.trim()?.toLongOrNull()
+                ?.takeIf { it > 0 }?.times(1000L) ?: configurado
+            val vencimientos = slb.cdnList
+                .flatMap { it.urlList }
+                .mapNotNull { url -> EXPIRED.find(url.url)?.groupValues?.get(1)?.toLongOrNull() }
+                .map { segundos -> segundos * 1000L - nowMs - TOKEN_MARGIN_MS }
+            val minimo = (listOf(configurado, declarado) + vencimientos).min()
+            return minimo.coerceAtLeast(MIN_LIFETIME_MS)
+        }
+
+        private val EXPIRED = Regex("""(?:^|[&?])expired=(\d+)""")
     }
 }
