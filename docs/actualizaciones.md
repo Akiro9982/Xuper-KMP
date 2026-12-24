@@ -417,6 +417,51 @@ Cada versión publicada tiene su propia entrada en este archivo y su propio rele
 en GitHub. Las notas detalladas por canal se generan a partir de los mensajes de
 commit; aquí se resume lo realizado en cada lanzamiento.
 
+### v0.3.6 — 2026-12-24
+
+**Los tres canales (core)**
+- Firma local del directo: se implementó en Kotlin puro el MD5 modificado del
+  cliente original (`TweakedMd5`, con la primera vuelta y cuatro constantes
+  propias) y se usa en `StreamBuilder.liveHeaders` para añadir `sign2_method=sign_o3`,
+  `instance=0`, `start_moment` y `sign2` al `Content-Auth`. Es un respaldo local:
+  el camino anterior sin momento sigue disponible.
+- Directo: `getSlbInfo` se pide con el código del canal (`liveCodeList=[channelCode]`)
+  al abrir, sin reutilizar el SLB de sesión viejo (salvo si la consulta falla); se
+  usan todos los CDN `sign_type=cfl` con su propio `authBase` y se emparejan
+  `playCode` + `license` del mismo elemento `liveAddressList`.
+- Cabeceras del directo: se añade `X-Buffer: 0` a las peticiones al CDN.
+- Política HLS de segmentos y proxy local opcional: `LivePlaylistPolicy` reescribe
+  la playlist (segmentos y clave) para que pase por un proxy; reintenta un 404
+  mientras el borde publica el segmento, pasa al CDN siguiente si uno falla y
+  entrega 502 (nunca 200 vacío) cuando no hay segmento. `LiveHlsProxy` es un proxy
+  en `127.0.0.1` que firma cada petición con un momento nuevo; los reproductores
+  siguen usando el camino directo por defecto (`liveProxyStream` es opcional).
+- Failover de hosts: se recuerda el último host que respondió y se prueba primero;
+  el registro (`v3/snToken` y `v8/active`) y la renovación de sesión también
+  prueban hosts de respaldo si el primero está caído.
+- Sesión: se añaden los códigos `aaa100027`, `aaa100028` y `aaa100082`; ante un
+  error de portal desconocido se refresca la sesión una vez y se reintenta con el
+  freno anti-kick existente. Los errores de contenido (`portal100002`) no disparan
+  refresco.
+- TTL del SLB atado al token real: el refresco preventivo se acorta al menor entre
+  `invalidTime`, el `expired=` de cada `Content-Auth` (con 5 minutos de margen) y
+  el refresco configurado.
+- Fuentes VOD: si la primera fuente falla, las copias `h264` se prueban antes que
+  las demás para evitar pantallas negras con HEVC.
+
+**Escritorio (diagnóstico)**
+- `Diagnose` muestra latencia por petición, posición del segmento en la playlist y
+  el cuerpo del error cuando el CDN responde con un código distinto de 200.
+
+**Pruebas**
+- `TweakedMd5Test`: cinco vectores reales del cliente y bordes de relleno.
+- `StreamBuilderTest`: firma de `Content-Auth`, `X-Buffer`, detección `cfl` y
+  empareje de `playCode` + `license`.
+- `HostFailoverTest`, `SessionManagerTest`, `LivePlaylistPolicyTest` y
+  `LiveHlsProxyTest`: failover, refresco ante error desconocido, TTL y proxy real
+  contra un CDN falso en loopback.
+- `:core:jvmTest` (161) y `:desktop:test` (18) en verde.
+
 ### v0.3.5 — 2026-12-23
 
 Arreglo del portal que dejó las tres apps sin canales: el portal respondía

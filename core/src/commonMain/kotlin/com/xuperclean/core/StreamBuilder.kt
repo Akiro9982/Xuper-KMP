@@ -53,6 +53,7 @@ public object StreamBuilder {
         "User-Agent" to "Ranger/4.9.4-17294ac0",
         "Content-Auth" to (startMomentMs?.let { liveContentAuth(cdnAuthUrl, it) } ?: cdnAuthUrl),
         "Content-License" to license,
+        "X-Buffer" to "0",
     )
 
     /**

@@ -534,6 +534,42 @@ suspend fun episodiosDeTemporada(
         }
     }
 
+    /** Una fuente de directo ya resuelta: CDN, URL de playlist, auth y licencia. */
+    private data class LiveCandidate(
+        val cdnHost: String,
+        val playlistUrl: String,
+        val authBase: String,
+        val license: String,
+    )
+
+    /** Resuelve el SLB del canal y arma sus CDN candidatos (cada uno con su authBase). */
+    private suspend fun liveCandidates(channel: Channel): Pair<String, List<LiveCandidate>>? {
+        val addr = StreamBuilder.pickLiveAddress(channel) ?: return null
+        val license = addr.license?.takeIf { it.isNotBlank() } ?: return null
+        val tag = addr.tag ?: "free"
+        val slbCanal = runCatching {
+            sessionManager.withKickRetry { s ->
+                client.slbInfo(s.account, liveCodes = listOf(channel.channelCode))
+            }
+        }.getOrNull() ?: slb()
+        val candidatos = StreamBuilder.liveCdnCandidates(slbCanal.cdnList, tag).mapNotNull { cdn ->
+            // Cada CDN con SU authBase: primero la entrada cfl del tag pedido, luego la del tag
+            // y por último la primera cfl o la primera que haya.
+            val auth = cdn.urlList.firstOrNull { it.tag == tag && StreamBuilder.isCflAuth(it.url) }?.url
+                ?: cdn.urlList.firstOrNull { it.tag == tag }?.url
+                ?: cdn.urlList.firstOrNull { StreamBuilder.isCflAuth(it.url) }?.url
+                ?: cdn.urlList.firstOrNull()?.url
+                ?: return@mapNotNull null
+            LiveCandidate(
+                cdnHost = StreamBuilder.liveM3u8Url(cdn, addr.playCode),
+                playlistUrl = StreamBuilder.liveM3u8Url(cdn, addr.playCode),
+                authBase = auth,
+                license = license,
+            )
+        }.distinctBy { it.cdnHost }
+        return (channel.alias ?: channel.name) to candidatos
+    }
+
     /**
      * Streams de un canal en vivo, el primero es el preferido (fallback de CDN).
      *
@@ -543,30 +579,44 @@ suspend fun episodiosDeTemporada(
      * se cae al SLB cacheado de sesión.
      */
     suspend fun liveStreams(channel: Channel): List<LiveStream> {
-        val addr = StreamBuilder.pickLiveAddress(channel) ?: return emptyList()
-        val license = addr.license?.takeIf { it.isNotBlank() } ?: return emptyList()
-        val tag = addr.tag ?: "free"
-        val slbCanal = runCatching {
-            sessionManager.withKickRetry { s ->
-                client.slbInfo(s.account, liveCodes = listOf(channel.channelCode))
-            }
-        }.getOrNull() ?: slb()
+        val (titulo, candidatos) = liveCandidates(channel) ?: return emptyList()
         val momento = System.currentTimeMillis()
-        return StreamBuilder.liveCdnCandidates(slbCanal.cdnList, tag).mapNotNull { cdn ->
-            // Cada CDN con SU authBase: primero la entrada cfl del tag pedido, luego la del tag
-            // y por último la primera cfl o la primera que haya.
-            val auth = cdn.urlList.firstOrNull { it.tag == tag && StreamBuilder.isCflAuth(it.url) }?.url
-                ?: cdn.urlList.firstOrNull { it.tag == tag }?.url
-                ?: cdn.urlList.firstOrNull { StreamBuilder.isCflAuth(it.url) }?.url
-                ?: cdn.urlList.firstOrNull()?.url
-                ?: return@mapNotNull null
+        return candidatos.map { candidato ->
             LiveStream(
-                title = channel.alias ?: channel.name,
-                url = StreamBuilder.liveM3u8Url(cdn, addr.playCode),
-                headers = StreamBuilder.liveHeaders(auth, license, startMomentMs = momento),
+                title = titulo,
+                url = candidato.playlistUrl,
+                headers = StreamBuilder.liveHeaders(
+                    candidato.authBase,
+                    candidato.license,
+                    startMomentMs = momento,
+                ),
                 isLive = true,
             )
-        }.distinctBy { it.url.substringAfter("//").substringBefore('/') }
+        }
+    }
+
+    /** Proxy HLS local (opcional): firma cada segmento y reintenta 404. No cambia `liveStreams`. */
+    private val liveHlsProxy: com.xuperclean.core.LiveHlsProxy by lazy { com.xuperclean.core.LiveHlsProxy() }
+
+    /**
+     * Variante del directo servida por el proxy local: una sola URL para el reproductor
+     * (`http://127.0.0.1:.../live.m3u8`) que refresca la firma de cada segmento.
+     */
+    suspend fun liveProxyStream(channel: Channel): LiveStream? {
+        val (titulo, candidatos) = liveCandidates(channel) ?: return null
+        if (candidatos.isEmpty()) return null
+        val url = runCatching {
+            liveHlsProxy.urlFor(
+                candidatos.map {
+                    com.xuperclean.core.LiveCdnSource(
+                        playlistUrl = it.playlistUrl,
+                        authBase = it.authBase,
+                        license = it.license,
+                    )
+                },
+            )
+        }.getOrNull() ?: return null
+        return LiveStream(title = titulo, url = url, headers = emptyMap(), isLive = true)
     }
 
     suspend fun liveStream(channel: Channel): LiveStream? = liveStreams(channel).firstOrNull()

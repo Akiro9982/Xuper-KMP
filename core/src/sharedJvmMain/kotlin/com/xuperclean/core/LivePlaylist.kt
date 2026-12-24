@@ -34,8 +34,14 @@ public object LivePlaylistPolicy {
      * Acepta URIs absolutas, relativas y protocolo-relativas resolviéndolas contra
      * [playlistUrl] igual que haría el reproductor.
      */
-    public fun proxify(playlist: String, playlistUrl: String, proxyBase: String): String {
+    public fun proxify(
+        playlist: String,
+        playlistUrl: String,
+        proxyBase: String,
+        token: String? = null,
+    ): String {
         val base = runCatching { URL(playlistUrl) }.getOrNull() ?: return playlist
+        val sufijo = if (token.isNullOrEmpty()) "" else "&t=$token"
         val keyUri = Regex("""URI="([^"]*)"""")
         return playlist.lineSequence().joinToString("\n") { raw ->
             val line = raw.trim()
@@ -50,7 +56,7 @@ public object LivePlaylistPolicy {
                         if (absolute == null) raw
                         else raw.replaceRange(
                             match.groups[1]!!.range,
-                            "$proxyBase/seg?u=${URLEncoder.encode(absolute, "UTF-8")}",
+                            "$proxyBase/seg?u=${URLEncoder.encode(absolute, "UTF-8")}$sufijo",
                         )
                     }
                 }
@@ -58,7 +64,7 @@ public object LivePlaylistPolicy {
                 else -> {
                     val absolute = runCatching { URL(base, line).toString() }.getOrNull()
                     if (absolute == null) raw
-                    else "$proxyBase/seg?u=${URLEncoder.encode(absolute, "UTF-8")}"
+                    else "$proxyBase/seg?u=${URLEncoder.encode(absolute, "UTF-8")}$sufijo"
                 }
             }
         }
