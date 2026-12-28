@@ -147,7 +147,7 @@ fun SearchScreen(onOpenAsset: (VodAsset) -> Unit) {
 
         if (submitted.isNotEmpty()) {
             when (val state = rememberAsync("search-$submitted-$intento") {
-                XuperRepository.search(submitted, pageSize = 50)
+                XuperRepository.searchPage(submitted, pageSize = 50)
             }) {
                 is UiState.Loading -> LoadingState(Modifier.fillMaxSize().padding(top = 24.dp), kind = com.xuperclean.core.ui.design.XuperSkeletonKind.ResultsTv)
                 is UiState.Error -> ErrorState(
@@ -158,13 +158,7 @@ fun SearchScreen(onOpenAsset: (VodAsset) -> Unit) {
                 is UiState.Ready -> {
                     // Memoizado: teclear en el buscador recompone la pantalla y no debe
                     // recalcular el aplanado y la agrupaciÃ³n en cada tecla.
-                    val resultados = remember(state.value) {
-                        val items = state.value.searchItemList
-                            .flatMap { it.itemList }
-                            .map { it.toVodAsset() }
-                        // Una ficha por serie, uniendo temporadas y tÃ­tulos alternos por alias (#4).
-                        com.xuperclean.core.SeriesGrouping.searchResults(items)
-                    }
+                    val resultados = remember(state.value) { state.value.results }
 
                     if (resultados.isEmpty()) {
                         EmptyState(
@@ -227,7 +221,7 @@ private fun SearchGrid(
             }
             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Surface(
-                    onClick = { onOpenAsset(resultado.asset) },
+                    onClick = { onOpenAsset(resultado.cardAsset) },
                     modifier = Modifier
                         .fillMaxWidth()
                         .aspectRatio(2f / 3f)

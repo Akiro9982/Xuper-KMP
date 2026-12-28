@@ -2,7 +2,6 @@ package com.xuperclean.core.ui.design
 
 import com.xuperclean.core.model.VodAsset
 import com.xuperclean.core.tmdb.TmdbInfo
-import java.util.Locale
 
 /**
  * Formato de metadatos para pantalla, común a las tres apps:
@@ -50,7 +49,10 @@ public object XuperMeta {
 
     public fun nota(valor: Double?): String? {
         if (valor == null || valor <= 0.0) return null
-        return String.format(Locale.US, "%.1f", valor).replace('.', ',')
+        val decimas = kotlin.math.round(valor * 10.0).toLong()
+        val entero = decimas / 10
+        val resto = kotlin.math.abs(decimas % 10)
+        return "$entero,$resto"
     }
 
     public fun duracion(texto: String?): String? {

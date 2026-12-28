@@ -94,6 +94,9 @@ object XuperRepository {
     /** Copia fresca del enriquecimiento TMDB, sin peticiÃ³n. */
     fun enrichCachedPeek(asset: VodAsset) = impl.enrichCachedPeek(asset)
 
+    /** Estado visible de TMDB: activo o Â«TMDB desactivadoÂ». */
+    fun tmdbStatus(): com.xuperclean.core.tmdb.TmdbStatus = impl.tmdbStatus()
+
     suspend fun playTicket(asset: VodAsset, episode: EpisodeInfo? = null): PlayTicket =
         impl.playTicket(asset, episode)
 
@@ -107,6 +110,14 @@ object XuperRepository {
 
     suspend fun search(value: String, pageNum: Int = 1, pageSize: Int = 20): SearchData =
         impl.search(value, pageNum, pageSize)
+
+    /** Búsqueda unificada: paginación, agrupación de series y relleno TMDB. */
+    suspend fun searchPage(
+        query: String,
+        pageSize: Int = 50,
+        enrichTmdb: Boolean = true,
+    ): com.xuperclean.core.presentation.SearchPage =
+        impl.searchPage(query, pageSize = pageSize, enrichTmdb = enrichTmdb)
 
     suspend fun related(contentId: String): SearchData = impl.related(contentId)
 

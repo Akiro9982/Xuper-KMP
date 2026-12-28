@@ -9,9 +9,13 @@ import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.WindowPosition
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
+import com.xuperclean.core.history.HistoryLocations
+import com.xuperclean.core.history.HistoryRuntime
+import com.xuperclean.desktop.data.DesktopWatchStore
 import com.xuperclean.desktop.ui.AppRoot
 import com.xuperclean.desktop.ui.theme.XuperTheme
 import java.awt.Image
+import java.io.File
 import javax.imageio.ImageIO
 
 /** Icono de la ventana (taskbar y alt-tab), empaquetado en resources/icon.png. */
@@ -56,13 +60,23 @@ private fun instalarCoil() {
 
 fun main() {
     instalarCoil()
+    HistoryRuntime.init(
+        historyFile = HistoryLocations.desktopHistoryFile(),
+        legacyRaw = DesktopWatchStore.legacyHistoryJson(),
+    )
+    Runtime.getRuntime().addShutdownHook(
+        Thread({ HistoryRuntime.flush() }, "xuper-history-flush"),
+    )
     application {
     val windowState = rememberWindowState(
         size = DpSize(1240.dp, 720.dp),
         position = WindowPosition.Aligned(androidx.compose.ui.Alignment.Center),
     )
     Window(
-        onCloseRequest = ::exitApplication,
+        onCloseRequest = {
+            HistoryRuntime.flush()
+            exitApplication()
+        },
         title = "Xuper",
         state = windowState,
     ) {

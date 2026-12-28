@@ -65,6 +65,11 @@ val auditPackageVersion = providers.gradleProperty("desktopPackageVersion").orNu
 val auditShortcut = providers.gradleProperty("desktopShortcut").orNull?.toBoolean()
 val auditMenuGroup = providers.gradleProperty("desktopMenuGroup").orNull
 
+// UUID fijo del MSI real: las versiones futuras se actualizan sobre la misma
+// instalación por usuario (misma carpeta %LOCALAPPDATA%\Xuper). Los MSI de auditoría
+// no lo comparten para no tocar la instalación real.
+val xuperUpgradeUuid = "8f3c1d7a-4b62-4e9a-9c5d-2f6a1b8e7c30"
+
 
 kotlin {
     // JDK del host: JBR 25. Java y Kotlin alineados (Kotlin 2.4 soporta target 25 en JVM).
@@ -273,6 +278,7 @@ compose.desktop {
             appResourcesRootDir.set(project.layout.projectDirectory.dir("resources"))
 
             windows {
+                if (auditPackageName == null) upgradeUuid = xuperUpgradeUuid
                 iconFile.set(project.file("icons/xuper.ico"))
                 menuGroup = auditMenuGroup ?: "Xuper"
                 shortcut = auditShortcut ?: true

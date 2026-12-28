@@ -247,6 +247,41 @@ HEVC, se puede usar sin cambiar el código.
 El uso es **personal**: se apoya en tu propia suscripción y no se redistribuyen enlaces, tokens
 ni listas de canales.
 
+---
+
+## Historial local y actualizaciones
+
+El historial vive en cada dispositivo, sin sincronización. Está fuera de la carpeta de
+instalación para que el instalador, el actualizador y el desinstalador no lo borren:
+
+| Plataforma | Ruta del historial | Se conserva al actualizar |
+|---|---|---|
+| Android móvil y TV | `filesDir/history/history.json` (datos privados de la app) | Sí, al instalar un APK de actualización con la misma firma |
+| Escritorio (Windows) | `~/.xuper/history/history.json` (`%USERPROFILE%\.xuper\history\history.json`) | Sí, al instalar un MSI más nuevo o desinstalar la app |
+
+- **Android/TV**: `filesDir` es el almacenamiento privado de la app, fuera del APK y de la
+  carpeta de instalación. El actualizador solo entrega un APK nuevo al instalador del sistema;
+  Android conserva los datos al actualizar. El historial viaja en la app, no está respaldado en
+  la nube (`allowBackup=false`). Desinstalar la app desde Android sí borra sus datos privados;
+  para conservarlos ante una desinstalación hay que copiar el archivo o exportar una copia.
+- **Escritorio**: el MSI por usuario instala la aplicación en `%LOCALAPPDATA%\Xuper` y el
+  actualizador descarga en `%LOCALAPPDATA%\XuperUpdates`. Ninguna de esas carpetas contiene el
+  historial. El script de actualización solo ejecuta `msiexec /i` y borra su propio script
+  temporal; el desinstalador del MSI quita la aplicación instalada, no `%USERPROFILE%\.xuper`.
+  El MSI usa un UUID de actualización fijo para que las versiones futuras reemplacen la misma
+  instalación por usuario.
+- **Archivo seguro**: cada guardado escribe un temporal, lo fuerza a disco, rota el principal a
+  `history.json.bak` y renombra el temporal. El sobre lleva versión y SHA-256; al abrir se elige
+  la copia válida de mayor revisión. Un archivo dañado se aparta como `history.json.corrupt-*`,
+  nunca se borra en silencio. El JSON antiguo de «Continuar viendo» se migra una sola vez.
+- **Compatibilidad de formato hacia adelante**: `schemaVersion` solo sube, nunca se reutiliza
+  una versión. Una versión nueva debe migrar los archivos antiguos y conservar la copia `.bak`.
+  Si una versión antigua encuentra un archivo de una versión más nueva, lo deja intacto y queda
+  en solo lectura: no lo sobrescribe ni lo reinicia. Si otra instancia escribió una revisión más
+  nueva del mismo formato, tampoco se sobrescribe.
+- **Copia manual**: para guardar una copia del historial basta con copiar la carpeta `history`
+  (incluido `history.json.bak`) antes de desinstalar o reinstalar.
+
 ### Pruebas de la interfaz de escritorio sin interrumpir el equipo
 
 La sonda de pantalla completa abre una ventana real en un **escritorio de Windows propio y

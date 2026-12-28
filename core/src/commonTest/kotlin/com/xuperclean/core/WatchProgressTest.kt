@@ -177,6 +177,13 @@ class WatchProgressTest {
     }
 
     @Test
+    fun `la ficha de continuar viendo conserva el alias de la serie`() {
+        val ep = capitulo("Generación V", 1, 1, "gv")
+            .copy(assetId = "t1", aliasKey = "gen v")
+        assertEquals("gen v", ep.toVodAsset().alias)
+    }
+
+    @Test
     fun `una serie reanuda su episodio`() {
         val ep = peli(id = "e5").copy(
             assetId = "serie1",

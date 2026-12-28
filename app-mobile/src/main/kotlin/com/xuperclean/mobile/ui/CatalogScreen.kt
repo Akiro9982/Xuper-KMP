@@ -38,6 +38,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
+import com.xuperclean.core.CatalogKind
 import com.xuperclean.core.fixDisplayText
 import com.xuperclean.core.model.Channel
 import com.xuperclean.core.model.VodAsset
@@ -54,20 +55,6 @@ import com.xuperclean.mobile.ui.common.ErrorState
 import com.xuperclean.mobile.ui.common.LoadingState
 import com.xuperclean.mobile.ui.common.rememberAsync
 import com.xuperclean.mobile.ui.player.PlayerPayload
-
-/** Secciones de catálogo: filtros reales sobre el pool del home (type/tags del portal). */
-enum class CatalogKind(val title: String, val matches: (VodAsset) -> Boolean) {
-    Pelicula("Películas", { it.type == "1" || it.programType.equals("movie", ignoreCase = true) }),
-    Series("Series", { it.isSeries }),
-    Kids("Kids", { it.hasAnyTag("family", "kids", "infantil", "cartoon") }),
-    Anime("Anime", { it.hasAnyTag("anime", "animation") }),
-}
-
-/** Compara contra los tags del portal, el único clasificador real del catálogo free. */
-internal fun VodAsset.hasAnyTag(vararg wanted: String): Boolean {
-    val list = tags?.lowercase()?.split(',')?.map { it.trim() } ?: return false
-    return wanted.any { w -> list.any { it == w } }
-}
 
 @Composable
 fun CatalogScreen(kind: CatalogKind, onOpenAsset: (VodAsset) -> Unit) {

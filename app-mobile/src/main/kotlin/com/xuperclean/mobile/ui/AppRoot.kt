@@ -32,6 +32,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Animation
 import androidx.compose.material.icons.outlined.ChildFriendly
+import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.LiveTv
 import androidx.compose.material.icons.outlined.Movie
@@ -64,6 +65,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import com.xuperclean.core.CatalogKind
 import com.xuperclean.core.WatchProgress
 import com.xuperclean.core.model.EpisodeInfo
 import com.xuperclean.core.model.VodAsset
@@ -88,7 +90,7 @@ private val TABS_BARRA = listOf(
 )
 
 /** Destinos secundarios que viven tras «Más» en la barra inferior. */
-private val TABS_MAS = listOf(XuperTab.Kids, XuperTab.Anime, XuperTab.Ajustes)
+private val TABS_MAS = listOf(XuperTab.Kids, XuperTab.Anime, XuperTab.Historial, XuperTab.Ajustes)
 
 /**
  * Codifica lo imprescindible de un asset para reabrir su ficha tras la muerte del proceso:
@@ -159,6 +161,7 @@ internal fun iconoTab(tab: XuperTab) = when (tab) {
     XuperTab.Live -> Icons.Outlined.LiveTv
     XuperTab.Peliculas -> Icons.Outlined.Movie
     XuperTab.Series -> Icons.Outlined.SmartDisplay
+    XuperTab.Historial -> Icons.Outlined.History
     XuperTab.Kids -> Icons.Outlined.ChildFriendly
     XuperTab.Anime -> Icons.Outlined.Animation
     XuperTab.Buscar -> Icons.Outlined.Search
@@ -216,6 +219,7 @@ fun AppRoot() {
                         onAbrirDetalle = { a -> stack.add(Overlay.Detail(a)) },
                         onReproducir = { p -> stack.add(Overlay.Player(p)) },
                         onReanudar = { p -> stack.add(Overlay.Detail(p.toVodAsset())) },
+                        onAbrirHistorial = { tabName = XuperTab.Historial.name; stack.clear() },
                         alIrAVivo = { tabName = XuperTab.Live.name },
                         modifier = Modifier.weight(1f),
                     )
@@ -232,6 +236,7 @@ fun AppRoot() {
                         onAbrirDetalle = { a -> stack.add(Overlay.Detail(a)) },
                         onReproducir = { p -> stack.add(Overlay.Player(p)) },
                         onReanudar = { p -> stack.add(Overlay.Detail(p.toVodAsset())) },
+                        onAbrirHistorial = { tabName = XuperTab.Historial.name; stack.clear() },
                         alIrAVivo = { tabName = XuperTab.Live.name },
                         modifier = Modifier.weight(1f),
                     )
@@ -284,6 +289,7 @@ private fun ContenidoPrincipal(
     onAbrirDetalle: (VodAsset) -> Unit,
     onReproducir: (PlayerPayload) -> Unit,
     onReanudar: (WatchProgress) -> Unit,
+    onAbrirHistorial: () -> Unit,
     alIrAVivo: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -315,9 +321,11 @@ private fun ContenidoPrincipal(
                 is XuperTab -> when (state) {
                     XuperTab.Inicio -> HomeScreen(
                         onOpenAsset = onAbrirDetalle,
-                        onResume = onReanudar,
+                        onPlay = onReproducir,
+                        onAbrirHistorial = onAbrirHistorial,
                         alIrAVivo = alIrAVivo,
                     )
+                    XuperTab.Historial -> HistoryScreen(onPlay = onReproducir)
                     XuperTab.Live -> LiveScreen(onOpenChannel = onReproducir)
                     XuperTab.Peliculas -> CatalogScreen(CatalogKind.Pelicula, onOpenAsset = onAbrirDetalle)
                     XuperTab.Series -> CatalogScreen(CatalogKind.Series, onOpenAsset = onAbrirDetalle)

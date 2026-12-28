@@ -3,9 +3,7 @@ package com.xuperclean.core.tmdb
 import com.xuperclean.core.SeriesGrouping
 import com.xuperclean.core.model.VodAsset
 import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.sync.withPermit
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -55,11 +53,11 @@ public class TmdbEnricher(
         const val UMBRAL = 55
 
         /**
-         * Credenciales para la sesión, en orden de prioridad:
+         * Credenciales para la sesión, en orden de prioridad estricto:
          *  1) las embebidas en el build (las pasan los frontales desde su
          *     `tmdb.properties` / `BuildConfig`: el camino normal en producción);
          *  2) la config (el perfil remoto puede rotarlas sin recompilar);
-         *  3) el archivo local `~/.xuper/tmdb.json` (legado).
+         *  3) el archivo local `~/.xuper/tmdb.json` (respaldo en escritorio).
          */
         public fun credenciales(
             buildApiKey: String = "",
@@ -69,15 +67,26 @@ public class TmdbEnricher(
             language: String = "es-MX",
             archivo: File = File(System.getProperty("user.home"), ".xuper/tmdb.json"),
         ): TmdbCredentials {
-            val base = TmdbCredentials(
-                apiKey = buildApiKey.ifBlank { apiKey.ifBlank { System.getProperty("xuper.tmdb.apiKey").orEmpty() } },
-                accessToken = buildAccessToken.ifBlank { accessToken.ifBlank { System.getProperty("xuper.tmdb.accessToken").orEmpty() } },
+            val build = TmdbCredentials(
+                apiKey = buildApiKey.trim(),
+                accessToken = buildAccessToken.trim(),
                 language = language,
             )
-            if (base.habilitado) return base
-            return runCatching {
+            if (build.habilitado) return build
+            val perfil = TmdbCredentials(
+                apiKey = apiKey.trim(),
+                accessToken = accessToken.trim(),
+                language = language,
+            )
+            if (perfil.habilitado) return perfil
+            val local = runCatching {
                 if (archivo.exists()) TmdbCredentials.desdeTexto(archivo.readText()) else null
-            }.getOrNull() ?: base
+            }.getOrNull()
+            return if (local?.habilitado == true) {
+                local.copy(language = local.language.ifBlank { language })
+            } else {
+                build
+            }
         }
     }
 
@@ -86,18 +95,14 @@ public class TmdbEnricher(
     private val items = LinkedHashMap<String, EntradaCache>()
     private val busquedas = LinkedHashMap<String, ParId>()
 
-    /**
-     * Tope de peticiones TMDB en paralelo: una rejilla de catálogo pide la ficha de
-     * ~90 títulos a la vez y TMDB penaliza las ráfagas. Con candado, el resto
-     * encolan y la caché evita repetir lo ya resuelto.
-     */
-    private val red = Semaphore(3)
-
     private data class EntradaCache(val en: Long, val info: TmdbInfo?, val miss: Boolean)
     private data class ParId(val en: Long, val id: Int, val nombre: String)
 
     /** ¿Hay credenciales? Si no, todo devuelve null sin tocar la red. */
     public val habilitado: Boolean get() = client.creds.habilitado
+
+    /** Estado visible para la interfaz: activo o «TMDB desactivado». */
+    public val status: TmdbStatus get() = if (habilitado) TmdbStatus.ACTIVO else TmdbStatus.DESACTIVADO
 
     /** Copia fresca de la caché sin peticiones (null si no hay nada utilizable). */
     public fun peek(asset: VodAsset): TmdbInfo? = synchronized(this) {
@@ -121,7 +126,7 @@ public class TmdbEnricher(
     public suspend fun enrichTitulo(asset: VodAsset): TmdbInfo? = resolver(asset, conTemporada = false)
 
     private suspend fun resolver(asset: VodAsset, conTemporada: Boolean): TmdbInfo? =
-        red.withPermit { resolverSinPermit(asset, conTemporada) }
+        resolverSinPermit(asset, conTemporada)
 
     private suspend fun resolverSinPermit(asset: VodAsset, conTemporada: Boolean): TmdbInfo? {
         if (!habilitado) return null

@@ -417,6 +417,24 @@ Cada versión publicada tiene su propia entrada en este archivo y su propio rele
 en GitHub. Las notas detalladas por canal se generan a partir de los mensajes de
 commit; aquí se resume lo realizado en cada lanzamiento.
 
+### v0.3.8 — 2026-12-28
+
+**Los tres canales (core)**
+- Historial de lo visto: nuevo historial local por dispositivo con episodio exacto, avance, visto y «Continuar viendo»; archivo versionado con SHA-256, copia de seguridad `.bak`, cuarentena de archivos dañados y migración única del JSON antiguo. Las tres apps estrenan la sección Historial con acciones por serie y episodio, y la ficha ofrece «Siguiente» y «Continuar viendo» respeta el episodio y su tiempo.
+- Gen V: el descubrimiento de alias parte de la primera temporada aunque la ficha llegue sin alias, recupera el título original y agrupa todas las temporadas de la serie.
+- TMDB: cliente con caché con TTL y límite LRU, reintentos con espera ante fallos transitorios y credenciales desde `tmdb.properties` o variables de entorno. Enriquece título, título original, sinopsis en español, póster, backdrop, año, nota, géneros y episodios con captura.
+- Búsqueda unificada: agrupa resultados por serie, conserva el asset base y rellena título y póster con TMDB; incluye búsqueda de respaldo en TMDB cuando el portal no devuelve resultados.
+- Fichas y tarjetas de episodio compartidas: `MediaPresentation` y `MediaDetail` concentran el título, la sinopsis, los metadatos, las temporadas, los episodios y el estado de avance; móvil, TV y escritorio usan los mismos componentes de ficha, selector de temporada y tarjeta de episodio.
+- Arreglo de temporada al reproducir: al cambiar de temporada no se reutilizan los episodios de la temporada anterior que quedaban en pantalla mientras cargaba la nueva. La ficha enlaza cada episodio con el asset de la temporada visible y el reproductor abre la temporada elegida con su propio tiempo de reanudación (0:00 si no hay avance guardado para ese episodio).
+
+**Pruebas**
+- `MediaPresentationTest`: ficha común, episodios y prueba de que T2 · E1 usa su propio episodio y empieza en 0 aunque T1 · E1 tenga avance guardado.
+- `HistoryRulesTest`, `HistoryRepositoryTest`, `HistoryCodecTest`, `HistoryMigrationTest` y `HistoryPlaybackResolverTest`: reglas, persistencia atómica, recuperación, migración y resolución de «Continuar viendo».
+- `TmdbClientCacheTest`, `TmdbCredentialsResolutionTest` y `TmdbEnricherTest`: caché, reintentos, credenciales y enriquecimiento.
+- `DesktopHistoryPersistenceTest` y `DesktopTmdbCredentialsTest`: persistencia y credenciales en escritorio.
+- `:core:jvmTest` (263) y `:desktop:test` (21) en verde, junto con `:desktop:compileKotlin`, `:app-mobile:assembleDebug` y `:app-tv:assembleDebug`.
+
+
 ### v0.3.7 — 2026-12-24
 
 **Los tres canales (core)**

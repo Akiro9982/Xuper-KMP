@@ -227,6 +227,46 @@ public object SeriesGrouping {
     /** ¿Los dos assets son la misma serie (aunque sean temporadas o doblajes distintos)? */
     public fun sameSeries(a: VodAsset, b: VodAsset): Boolean =
         a.isSeries && b.isSeries && group(listOf(a, b)).size == 1
+
+    /** Tope de términos de búsqueda que se prueban para descubrir las temporadas de una serie. */
+    public const val MAX_SEARCH_TERMS: Int = 8
+
+    /**
+     * Términos de búsqueda que todavía no se han probado y que pueden revelar temporadas
+     * hermanas de [asset].
+     *
+     * Se parte del título base de la serie y de todos los assets ya encontrados que
+     * pertenezcan a su mismo grupo (con su alias). Así una ficha que llega sin alias
+     * (por ejemplo desde un «Continuar viendo» antiguo) descubre el título original a
+     * partir de la primera temporada encontrada y puede buscar las demás: el portal
+     * publica unas temporadas con el título doblado (`Generación V T1`) y otras solo con
+     * el original (`Gen V T2`). Solo se devuelven términos nuevos, para no repetir
+     * peticiones ni entrar en un bucle.
+     */
+    public fun pendingSearchTerms(
+        asset: VodAsset,
+        found: List<VodAsset> = emptyList(),
+        searched: Set<String> = emptySet(),
+        maxTerms: Int = MAX_SEARCH_TERMS,
+    ): List<String> {
+        if (maxTerms <= 0) return emptyList()
+        val grupo = group((found + asset).distinctBy { it.contentId })
+            .firstOrNull { grupo ->
+                grupo.seasons.any { temporada ->
+                    temporada.asset.contentId == asset.contentId ||
+                        temporada.variantes.any { it.contentId == asset.contentId }
+                }
+            } ?: return emptyList()
+        return grupo.seasons
+            .flatMap { listOf(it.asset) + it.variantes }
+            .flatMap { listOf(it.name, it.alias) }
+            .filterNotNull()
+            .map(::searchTitle)
+            .filter { it.length >= 3 }
+            .distinct()
+            .filterNot { it in searched }
+            .take(maxTerms)
+    }
 }
 
 /** Un resultado de búsqueda: ficha única y título sin sufijo de temporada. */

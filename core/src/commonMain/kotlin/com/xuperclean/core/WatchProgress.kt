@@ -90,6 +90,9 @@ public data class WatchProgress(
         name = name,
         type = type,
         programType = if (isSeries) "teleplay" else "movie",
+        // El alias identifica la serie aunque la temporada cambie de título: sin él,
+        // la ficha buscaría solo el nombre doblado y perdería temporadas.
+        alias = aliasKey?.takeIf { it.isNotBlank() },
         posterList = posterCandidatas.ifEmpty {
             posterUrl?.let { listOf(Poster(fileUrl = it, fileType = "poster")) }.orEmpty()
         },

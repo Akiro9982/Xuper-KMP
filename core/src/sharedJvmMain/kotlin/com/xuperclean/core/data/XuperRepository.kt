@@ -85,6 +85,10 @@ public class XuperRepository(
     private val tmdbApiKeyBuild: String = "",
     private val tmdbAccessTokenBuild: String = "",
     private val tmdbLanguageBuild: String = "",
+    /** Archivo local de respaldo (`~/.xuper/tmdb.json` por defecto); inyectable en pruebas. */
+    private val tmdbCredentialsFile: java.io.File? = null,
+    /** Archivo de respaldo de la caché TMDB unificada (opcional; inyectable en pruebas). */
+    private val tmdbCacheFile: java.io.File? = null,
 ) {
 
     private val config: XuperConfig by lazy {
@@ -155,6 +159,19 @@ public class XuperRepository(
     @Volatile private var tmdbClienteClave: String? = null
     @Volatile private var tmdbEnricherRef: com.xuperclean.core.tmdb.TmdbEnricher? = null
 
+    private val tmdbCacheStore = object : com.xuperclean.core.tmdb.TmdbCacheStore {
+        override fun leer(): String? = store.tmdbCache()
+        override fun guardar(json: String) = store.saveTmdbCache(json)
+    }
+
+    /** Caché única de respuestas TMDB (id, idioma y temporada), compartida por enricher y cliente. */
+    private val tmdbCache by lazy {
+        com.xuperclean.core.tmdb.TmdbCache(
+            store = tmdbCacheStore,
+            backupFile = tmdbCacheFile,
+        )
+    }
+
     private fun tmdbEnricher(): com.xuperclean.core.tmdb.TmdbEnricher? {
         val clave = "${config.tmdbApiKey}|${config.tmdbAccessToken}|${config.tmdbLanguage}|$tmdbApiKeyBuild|$tmdbAccessTokenBuild|$tmdbLanguageBuild"
         val vigente = tmdbEnricherRef
@@ -169,14 +186,13 @@ public class XuperRepository(
             apiKey = config.tmdbApiKey,
             accessToken = config.tmdbAccessToken,
             language = tmdbLanguageBuild.ifBlank { config.tmdbLanguage },
+            archivo = tmdbCredentialsFile
+                ?: java.io.File(System.getProperty("user.home"), ".xuper/tmdb.json"),
         )
         if (!creds.habilitado) return null
         val enricher = com.xuperclean.core.tmdb.TmdbEnricher(
-            client = com.xuperclean.core.tmdb.TmdbClient(httpEngine, creds),
-            cacheStore = object : com.xuperclean.core.tmdb.TmdbCacheStore {
-                override fun leer(): String? = store.tmdbCache()
-                override fun guardar(json: String) = store.saveTmdbCache(json)
-            },
+            client = com.xuperclean.core.tmdb.TmdbClient(httpEngine, creds, cache = tmdbCache),
+            cacheStore = tmdbCacheStore,
         )
         tmdbClienteClave = clave
         tmdbEnricherRef = enricher
@@ -194,6 +210,14 @@ public class XuperRepository(
     /** Copia fresca de la caché de enriquecimiento, sin petición (para pintar al instante). */
     public fun enrichCachedPeek(asset: VodAsset): com.xuperclean.core.tmdb.TmdbInfo? =
         runCatching { tmdbEnricher()?.peek(asset) }.getOrNull()
+
+    /** Estado visible de TMDB: activo o «TMDB desactivado» si no hay credenciales. */
+    public fun tmdbStatus(): com.xuperclean.core.tmdb.TmdbStatus =
+        if (tmdbEnricher() != null) {
+            com.xuperclean.core.tmdb.TmdbStatus.ACTIVO
+        } else {
+            com.xuperclean.core.tmdb.TmdbStatus.DESACTIVADO
+        }
 
     // Regex del sobre de respuesta: compilar una vez, no en cada POST (decenas por sesión).
     private val returnCodeRegex = Regex("\"returnCode\"\\s*:\\s*\"([^\"]*)\"")
@@ -390,13 +414,9 @@ public class XuperRepository(
     suspend fun seasonsFor(asset: VodAsset): List<SeasonEntry> {
         if (!asset.isSeries) return emptyList()
         seasonsForCachedPeek(asset)?.let { return it }
-        val terminos = buildList {
-            add(SeriesGrouping.searchTitle(asset.name))
-            asset.alias?.takeIf { it.isNotBlank() }?.let { add(SeriesGrouping.searchTitle(it)) }
-        }.filter { it.length >= 3 }.distinct()
-
+        val terminosBuscados = LinkedHashSet<String>()
         val candidatos = ArrayList<VodAsset>()
-        terminos.forEach { termino ->
+        suspend fun buscar(termino: String) {
             val encontrados = runCatching {
                 search(termino, pageSize = 50).searchItemList
                     .flatMap { it.itemList }
@@ -404,6 +424,31 @@ public class XuperRepository(
                     .filter { it.isSeries }
             }.getOrDefault(emptyList())
             candidatos += encontrados
+        }
+
+        // El título visible y el alias pueden no bastar: si la ficha llega sin alias
+        // (p. ej. desde el «Continuar viendo» antiguo), el primer resultado trae el
+        // título original de la serie y con él se buscan las temporadas que el portal
+        // publica solo con ese nombre. Las rondas siguientes usan los alias descubiertos
+        // y se cortan al agotar términos nuevos o el tope.
+        var pendientes = SeriesGrouping.pendingSearchTerms(
+            asset = asset,
+            maxTerms = SeriesGrouping.MAX_SEARCH_TERMS,
+        )
+        terminosBuscados += pendientes
+        pendientes.forEach { buscar(it) }
+        var ronda = 0
+        while (ronda < 2 && terminosBuscados.size < SeriesGrouping.MAX_SEARCH_TERMS) {
+            val nuevos = SeriesGrouping.pendingSearchTerms(
+                asset = asset,
+                found = candidatos,
+                searched = terminosBuscados,
+                maxTerms = SeriesGrouping.MAX_SEARCH_TERMS - terminosBuscados.size,
+            )
+            if (nuevos.isEmpty()) break
+            terminosBuscados += nuevos
+            nuevos.forEach { buscar(it) }
+            ronda++
         }
         val resultado = SeriesGrouping.seasonsOf(candidatos.distinctBy { it.contentId }, asset)
         synchronized(seasonsCache) {
@@ -518,6 +563,66 @@ suspend fun episodiosDeTemporada(
             lruPut(searchCache, "$value|$pageNum|$pageSize", value2 to System.currentTimeMillis(), 32)
         }
         return value2
+    }
+
+    /**
+     * Búsqueda unificada para las tres apps: pagina, agrupa series y rellena con TMDB
+     * las primeras tarjetas. Las pantallas solo pintan el resultado de esta función.
+     */
+    public suspend fun searchPage(
+        query: String,
+        pageSize: Int = 50,
+        maxPages: Int = 2,
+        enrichTmdb: Boolean = true,
+    ): com.xuperclean.core.presentation.SearchPage {
+        val limpio = query.trim()
+        if (limpio.isEmpty()) return com.xuperclean.core.presentation.SearchPage(query = limpio)
+        val vistos = LinkedHashMap<String, VodAsset>()
+        var total = 0
+        var pagina = 1
+        var hasMore = false
+        while (pagina <= maxPages) {
+            val data = search(limpio, pageNum = pagina, pageSize = pageSize)
+            val items = data.searchItemList.flatMap { it.itemList }.map { it.toVodAsset() }
+            items.forEach { vistos.putIfAbsent(it.contentId, it) }
+            if (data.totalSize > total) total = data.totalSize
+            val full = items.size >= pageSize
+            val quedanPorTotal = data.totalSize > vistos.size
+            hasMore = quedanPorTotal || (full && data.totalSize <= 0)
+            if (!full || (data.totalSize in 1..vistos.size)) break
+            pagina++
+        }
+        val agrupados = SeriesGrouping.searchResults(vistos.values.toList())
+        val tmdbDisponible = enrichTmdb && tmdbEnricher() != null
+        val resultados = if (tmdbDisponible) {
+            coroutineScope {
+                agrupados.mapIndexed { indice, resultado ->
+                    async {
+                        if (indice >= MAX_TMDB_SEARCH_FILL) {
+                            resultado
+                        } else {
+                            val info = runCatching { enrichTitulo(resultado.asset) }.getOrNull()
+                            if (info != null) {
+                                com.xuperclean.core.presentation.enrichSearchResult(resultado, info)
+                            } else {
+                                resultado
+                            }
+                        }
+                    }
+                }.awaitAll()
+            }
+        } else {
+            agrupados
+        }
+        val tmdbAplicado = tmdbDisponible && resultados.zip(agrupados).any { (nuevo, base) -> nuevo !== base }
+        return com.xuperclean.core.presentation.SearchPage(
+            query = limpio,
+            results = resultados,
+            page = 1,
+            total = maxOf(total, vistos.size),
+            hasMore = hasMore,
+            tmdbFallback = tmdbAplicado,
+        )
     }
 
     suspend fun related(contentId: String): SearchData = synchronized(searchCache) {
@@ -734,6 +839,8 @@ suspend fun episodiosDeTemporada(
         const val CACHE_KEY = "single"
         /** Máximo de categorías LIVE cacheadas (LRU por acceso). */
         const val LIVE_COLUMN_CACHE_MAX = 24
+        /** Tarjetas de búsqueda que se rellenan con TMDB (el resto ya pinta del portal). */
+        const val MAX_TMDB_SEARCH_FILL = 24
     }
 
     private fun transId(): String {

@@ -85,7 +85,7 @@ fun SearchScreen(onOpenAsset: (VodAsset) -> Unit) {
         }
 
         if (submitted.isNotEmpty()) {
-            when (val state = rememberAsync("search-$submitted-$intento") { XuperRepository.search(submitted, pageSize = 50) }) {
+            when (val state = rememberAsync("search-$submitted-$intento") { XuperRepository.searchPage(submitted, pageSize = 50) }) {
                 is UiState.Loading -> LoadingState(Modifier.fillMaxSize().padding(top = 20.dp), kind = com.xuperclean.core.ui.design.XuperSkeletonKind.Results)
                 is UiState.Error -> ErrorState(
                     mensaje = textoErrorAmable(state.message),
@@ -93,10 +93,7 @@ fun SearchScreen(onOpenAsset: (VodAsset) -> Unit) {
                     modifier = Modifier.fillMaxSize(),
                 )
                 is UiState.Ready -> {
-                    val resultados = remember(state.value) {
-                        val items = state.value.searchItemList.flatMap { it.itemList }.map { it.toVodAsset() }
-                        SeriesGrouping.searchResults(items)
-                    }
+                    val resultados = remember(state.value) { state.value.results }
                     if (resultados.isEmpty()) {
                         XuperEmptyState(
                             title = "Sin resultados",
@@ -111,8 +108,8 @@ fun SearchScreen(onOpenAsset: (VodAsset) -> Unit) {
                             subtitle = "${resultados.size} títulos",
                             modifier = Modifier.padding(start = 32.dp, end = 32.dp, top = 22.dp, bottom = 12.dp),
                         )
-                        val tarjetas = remember(resultados) { resultados.map { it.cardAsset ?: it.asset } }
-                        val titulos = remember(resultados) { resultados.associate { (it.cardAsset ?: it.asset).contentId to it.title } }
+                        val tarjetas = remember(resultados) { resultados.map { it.cardAsset } }
+                        val titulos = remember(resultados) { resultados.associate { it.cardAsset.contentId to it.title } }
                         AssetGrid(
                             assets = tarjetas,
                             onOpenAsset = onOpenAsset,

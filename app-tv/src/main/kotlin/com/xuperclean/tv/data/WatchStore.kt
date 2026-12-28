@@ -55,6 +55,9 @@ object WatchStore {
         version++
     }
 
+    /** JSON antiguo de «Continuar viendo»; solo lo usa la migración al historial nuevo. */
+    fun legacyHistoryJson(): String? = prefs?.getString(KEY, null)
+
     fun find(assetId: String): WatchProgress? = WatchHistory.find(leer(), assetId)
 
     fun findEpisode(episodeId: String): WatchProgress? =

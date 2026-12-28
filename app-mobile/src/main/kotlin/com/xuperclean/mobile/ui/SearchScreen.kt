@@ -91,7 +91,7 @@ fun SearchScreen(onOpenAsset: (VodAsset) -> Unit) {
 
         if (submitted.isNotEmpty()) {
             when (val state = rememberAsync("search-$submitted-$intento") {
-                XuperRepository.search(submitted, pageSize = 50)
+                XuperRepository.searchPage(submitted, pageSize = 50)
             }) {
                 is UiState.Loading -> LoadingState(Modifier.fillMaxSize().padding(top = 16.dp), kind = com.xuperclean.core.ui.design.XuperSkeletonKind.Results)
                 is UiState.Error -> ErrorState(
@@ -102,12 +102,7 @@ fun SearchScreen(onOpenAsset: (VodAsset) -> Unit) {
                 is UiState.Ready -> {
                     // Memoizado: teclear en el buscador recompone la pantalla y no debe
                     // recalcular el aplanado y la agrupación en cada tecla.
-                    val resultados = remember(state.value) {
-                        val items = state.value.searchItemList
-                            .flatMap { it.itemList }
-                            .map { it.toVodAsset() }
-                        SeriesGrouping.searchResults(items)
-                    }
+                    val resultados = remember(state.value) { state.value.results }
                     if (resultados.isEmpty()) {
                         XuperEmptyState(
                             title = "Sin resultados",
@@ -230,9 +225,9 @@ private fun CampoBusqueda(
 @Composable
 private fun SearchCard(resultado: SearchResult, onOpenAsset: (VodAsset) -> Unit) {
     XuperPosterCard(
-        asset = resultado.asset,
+        asset = resultado.cardAsset,
         title = resultado.title,
-        onClick = { onOpenAsset(resultado.asset) },
+        onClick = { onOpenAsset(resultado.cardAsset) },
         modifier = Modifier.fillMaxWidth(),
     )
 }

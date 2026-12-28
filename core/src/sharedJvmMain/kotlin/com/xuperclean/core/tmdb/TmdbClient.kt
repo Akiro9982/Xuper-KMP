@@ -1,6 +1,13 @@
 package com.xuperclean.core.tmdb
 
 import com.xuperclean.core.net.HttpEngine
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -13,9 +20,8 @@ import kotlinx.serialization.json.jsonPrimitive
 /**
  * Credenciales de TMDB resueltas para la sesión.
  *
- * Orden de resolución (ver [TmdbEnricher]): las de la config (que el perfil remoto
- * puede fijar) y, si faltan, el archivo local `~/.xuper/tmdb.json`:
- * `{ "apiKey": "...", "accessToken": "...", "language": "es-MX" }`.
+ * Orden de resolución (ver [TmdbEnricher]): build, perfil remoto y, si faltan, el
+ * archivo local `~/.xuper/tmdb.json`: `{ "apiKey": "...", "accessToken": "...", "language": "es-MX" }`.
  */
 public data class TmdbCredentials(
     val apiKey: String = "",
@@ -53,38 +59,135 @@ public data class CandidatoTmdb(
 )
 
 /**
- * Cliente de lectura de TMDB (`api.themoviedb.org/3`). Solo GET, siempre en el idioma
- * configurado. Nunca lanza: cualquier fallo devuelve null y la app conserva los datos
- * del portal.
+ * Cliente de lectura de TMDB (`api.themoviedb.org/3`). Solo GET.
+ *
+ * - Pide `es-MX` (o `en-US` si la config pide inglés) y completa con el otro idioma
+ *   cuando falta un texto o un campo.
+ * - Reintenta 429 y 5xx con espera; corta por timeout; limita la concurrencia a
+ *   [MAX_CONCURRENT] y agrupa peticiones idénticas en vuelo.
+ * - Cachea por id de TMDB, idioma y temporada mediante [TmdbCache].
+ * Nunca lanza: cualquier fallo devuelve null y la app conserva los datos del portal.
  */
 public class TmdbClient(
     private val http: HttpEngine,
     public val creds: TmdbCredentials,
+    private val cache: TmdbCache? = null,
+    private val retryDelayMs: Long = 200L,
+    private val maxAttempts: Int = 3,
+    private val timeoutMs: Long = 8_000L,
 ) {
-    private companion object {
-        const val BASE = "https://api.themoviedb.org/3"
-        const val IMG = "https://image.tmdb.org/t/p"
+    public companion object {
+        public const val MAX_CONCURRENT: Int = 3
+        private const val BASE = "https://api.themoviedb.org/3"
+        private const val IMG = "https://image.tmdb.org/t/p"
     }
 
-    private suspend fun get(ruta: String, params: MutableMap<String, String>): JsonObject? =
-        runCatching {
-            val url = StringBuilder(BASE).append(ruta).append('?')
-            params["language"] = creds.language
+    private val idiomaPrincipal: String = TmdbCache.idiomaBase(creds.language)
+    private val idiomaRespaldo: String = TmdbCache.idiomaRespaldo(idiomaPrincipal)
+    private val limite = Semaphore(MAX_CONCURRENT)
+    private val vueloMutex = Mutex()
+    private val enVuelo = HashMap<String, CompletableDeferred<JsonObject?>>()
+
+    // ------------------------------------------------------------ transporte
+
+    private suspend fun obtenerJson(
+        claveCache: String,
+        ruta: String,
+        params: Map<String, String>,
+        ttlMs: Long,
+        idioma: String = idiomaPrincipal,
+    ): JsonObject? {
+        cache?.obtener(claveCache, ttlMs)?.let { texto ->
+            runCatching { Json.parseToJsonElement(texto) as? JsonObject }.getOrNull()?.let { return it }
+        }
+        val firma = "$ruta|$idioma|${params.entries.sortedBy { it.key }.joinToString("&") { "${it.key}=${it.value}" }}"
+        var propio = false
+        val deferred: CompletableDeferred<JsonObject?>
+        vueloMutex.withLock {
+            val existente = enVuelo[firma]
+            if (existente != null) {
+                deferred = existente
+            } else {
+                val nuevo = CompletableDeferred<JsonObject?>()
+                enVuelo[firma] = nuevo
+                deferred = nuevo
+                propio = true
+            }
+        }
+        if (!propio) return runCatching { deferred.await() }.getOrNull()
+        val resultado = runCatching { consultarConReintentos(ruta, params, idioma) }.getOrNull()
+        if (resultado != null) {
+            runCatching { cache?.guardar(claveCache, resultado.toString()) }
+        }
+        deferred.complete(resultado)
+        vueloMutex.withLock {
+            if (enVuelo[firma] === deferred) enVuelo.remove(firma)
+        }
+        return resultado
+    }
+
+    private suspend fun consultarConReintentos(
+        ruta: String,
+        params: Map<String, String>,
+        idioma: String,
+    ): JsonObject? {
+        val url = buildString {
+            append(BASE).append(ruta).append('?')
+            val todos = LinkedHashMap<String, String>()
+            todos.putAll(params)
+            todos["language"] = idioma
             if (creds.accessToken.isBlank() && creds.apiKey.isNotBlank()) {
-                params["api_key"] = creds.apiKey
+                todos["api_key"] = creds.apiKey
             }
-            url.append(params.entries.joinToString("&") { (k, v) -> "$k=${encode(v)}" })
-            val cabeceras = buildMap {
-                put("Accept", "application/json")
-                if (creds.accessToken.isNotBlank()) put("Authorization", "Bearer ${creds.accessToken}")
+            append(todos.entries.joinToString("&") { (k, v) -> "$k=${encode(v)}" })
+        }
+        val cabeceras = buildMap {
+            put("Accept", "application/json")
+            if (creds.accessToken.isNotBlank()) put("Authorization", "Bearer ${creds.accessToken}")
+        }
+        val intentos = maxAttempts.coerceAtLeast(1)
+        for (intento in 1..intentos) {
+            val respuesta = limite.withPermit {
+                withTimeoutOrNull(timeoutMs) {
+                    runCatching { http.get(url, cabeceras) }.getOrNull()
+                }
+            } ?: return null
+            if (respuesta.status in 200..299) {
+                return runCatching {
+                    Json.parseToJsonElement(respuesta.bodyText) as? JsonObject
+                }.getOrNull()
             }
-            val r = http.get(url.toString(), cabeceras)
-            if (r.status !in 200..299) return@runCatching null
-            TmdbCredentials.JSON.parseToJsonElement(r.bodyText) as? JsonObject
-        }.getOrNull()
+            val reintentable = respuesta.status == 429 || respuesta.status in 500..599
+            if (!reintentable) return null
+            if (intento < intentos) {
+                val retryAfterMs = respuesta.header("Retry-After")
+                    ?.trim()
+                    ?.toLongOrNull()
+                    ?.let { it * 1000L }
+                    ?.coerceIn(0L, 2_000L)
+                val espera = retryAfterMs ?: (retryDelayMs * (1L shl (intento - 1)))
+                if (espera > 0L) delay(espera)
+            }
+        }
+        return null
+    }
 
     private fun encode(v: String): String =
         java.net.URLEncoder.encode(v, "UTF-8").replace("+", "%20")
+
+    private suspend fun conRespaldo(
+        clavePrincipal: String,
+        claveRespaldo: String,
+        ruta: String,
+        params: Map<String, String>,
+        ttlMs: Long,
+        falta: (JsonObject) -> Boolean,
+    ): Pair<JsonObject, JsonObject?>? {
+        val principal = obtenerJson(clavePrincipal, ruta, params, ttlMs) ?: return null
+        if (!falta(principal)) return principal to null
+        val respaldo = obtenerJson(claveRespaldo, ruta, params, ttlMs, idiomaRespaldo)
+        return principal to respaldo
+    }
 
     // ------------------------------------------------------------ búsqueda
 
@@ -94,12 +197,29 @@ public class TmdbClient(
         val claveAnio = if (serie) "first_air_date_year" else "release_date"
         val params = mutableMapOf("query" to query)
         if (anio != null) params[claveAnio] = anio.toString()
-        val raiz = get(ruta, params)
-        val resultados = (raiz?.get("results") as? JsonArray ?: JsonArray(emptyList()))
-            .mapNotNull { it as? JsonObject }
-            .mapNotNull(::mapearCandidato)
+        val clave = TmdbCache.claveBusqueda(serie, query, anio, idiomaPrincipal)
+        var raiz = obtenerJson(clave, ruta, params, TmdbCache.TTL_BUSQUEDA_MS)
+        var resultados = leerCandidatos(raiz)
+        if (resultados.isEmpty()) {
+            val respaldo = obtenerJson(
+                TmdbCache.claveBusqueda(serie, query, anio, idiomaRespaldo),
+                ruta,
+                params,
+                TmdbCache.TTL_BUSQUEDA_MS,
+                idiomaRespaldo,
+            )
+            if (respaldo != null) {
+                raiz = respaldo
+                resultados = leerCandidatos(raiz)
+            }
+        }
         return resultados
     }
+
+    private fun leerCandidatos(raiz: JsonObject?): List<CandidatoTmdb> =
+        (raiz?.get("results") as? JsonArray ?: JsonArray(emptyList()))
+            .mapNotNull { it as? JsonObject }
+            .mapNotNull(::mapearCandidato)
 
     private fun mapearCandidato(json: JsonObject): CandidatoTmdb? {
         val id = json.entero("id") ?: return null
@@ -113,36 +233,68 @@ public class TmdbClient(
 
     /** Detalle de una película (con póster y backdrop). */
     public suspend fun pelicula(id: Int): TmdbInfo? = runCatching {
-        val json = get("/movie/$id", mutableMapOf()) ?: return null
+        val ruta = "/movie/$id"
+        val (json, respaldo) = conRespaldo(
+            clavePrincipal = TmdbCache.claveDetalle(false, id, idiomaPrincipal),
+            claveRespaldo = TmdbCache.claveDetalle(false, id, idiomaRespaldo),
+            ruta = ruta,
+            params = emptyMap(),
+            ttlMs = TmdbCache.TTL_DETALLE_MS,
+            falta = { faltaTexto(it, "title", "overview") },
+        ) ?: return null
+        fun campo(nombre: String): String? = json.campo(nombre) ?: respaldo?.campo(nombre)
+        fun poster(): String? = imagen(json.campo("poster_path"), "w500")
+            ?: imagen(respaldo?.campo("poster_path"), "w500")
+        fun backdrop(): String? = imagen(json.campo("backdrop_path"), "w1280")
+            ?: imagen(respaldo?.campo("backdrop_path"), "w1280")
         TmdbInfo(
             tmdbId = id,
             serie = false,
-            titulo = json.campo("title").orEmpty(),
-            tituloOriginal = json.campo("original_title"),
-            anio = json.campo("release_date")?.take(4)?.toIntOrNull(),
-            sinopsis = json.campo("overview"),
-            evaluacion = json.doble("vote_average"),
-            generos = json.lista("genres") { it.campo("name") ?: "" }.filter { it.isNotBlank() },
-            posterUrl = imagen(json.campo("poster_path"), "w500"),
-            backdropUrl = imagen(json.campo("backdrop_path"), "w1280"),
+            titulo = campo("title").orEmpty(),
+            tituloOriginal = campo("original_title"),
+            anio = campo("release_date")?.take(4)?.toIntOrNull(),
+            sinopsis = campo("overview"),
+            evaluacion = json.doble("vote_average") ?: respaldo?.doble("vote_average"),
+            generos = json.lista("genres") { it.campo("name") ?: "" }.filter { it.isNotBlank() }
+                .ifEmpty {
+                    respaldo?.lista("genres") { it.campo("name") ?: "" }.orEmpty().filter { it.isNotBlank() }
+                },
+            posterUrl = poster(),
+            backdropUrl = backdrop(),
         )
     }.getOrNull()
 
     /** Detalle de una serie (sin episodios: la temporada va aparte con [temporada]). */
     public suspend fun serie(id: Int): TmdbInfo? = runCatching {
-        val json = get("/tv/$id", mutableMapOf()) ?: return null
+        val ruta = "/tv/$id"
+        val (json, respaldo) = conRespaldo(
+            clavePrincipal = TmdbCache.claveDetalle(true, id, idiomaPrincipal),
+            claveRespaldo = TmdbCache.claveDetalle(true, id, idiomaRespaldo),
+            ruta = ruta,
+            params = emptyMap(),
+            ttlMs = TmdbCache.TTL_DETALLE_MS,
+            falta = { faltaTexto(it, "name", "overview") },
+        ) ?: return null
+        fun campo(nombre: String): String? = json.campo(nombre) ?: respaldo?.campo(nombre)
+        fun poster(): String? = imagen(json.campo("poster_path"), "w500")
+            ?: imagen(respaldo?.campo("poster_path"), "w500")
+        fun backdrop(): String? = imagen(json.campo("backdrop_path"), "w1280")
+            ?: imagen(respaldo?.campo("backdrop_path"), "w1280")
         TmdbInfo(
             tmdbId = id,
             serie = true,
-            titulo = json.campo("name").orEmpty(),
-            tituloOriginal = json.campo("original_name"),
-            anio = json.campo("first_air_date")?.take(4)?.toIntOrNull(),
-            sinopsis = json.campo("overview"),
-            evaluacion = json.doble("vote_average"),
-            generos = json.lista("genres") { it.campo("name") ?: "" }.filter { it.isNotBlank() },
-            posterUrl = imagen(json.campo("poster_path"), "w500"),
-            backdropUrl = imagen(json.campo("backdrop_path"), "w1280"),
-            temporadas = json.entero("number_of_seasons"),
+            titulo = campo("name").orEmpty(),
+            tituloOriginal = campo("original_name"),
+            anio = campo("first_air_date")?.take(4)?.toIntOrNull(),
+            sinopsis = campo("overview"),
+            evaluacion = json.doble("vote_average") ?: respaldo?.doble("vote_average"),
+            generos = json.lista("genres") { it.campo("name") ?: "" }.filter { it.isNotBlank() }
+                .ifEmpty {
+                    respaldo?.lista("genres") { it.campo("name") ?: "" }.orEmpty().filter { it.isNotBlank() }
+                },
+            posterUrl = poster(),
+            backdropUrl = backdrop(),
+            temporadas = json.entero("number_of_seasons") ?: respaldo?.entero("number_of_seasons"),
         )
     }.getOrNull()
 
@@ -152,12 +304,26 @@ public class TmdbClient(
      * `name`/`original_name`, que TMDB traduce o guarda en otro idioma. Best-effort.
      */
     public suspend fun titulosAlternativos(idSerie: Int): List<String> = runCatching {
-        val json = get("/tv/$idSerie/alternative_titles", mutableMapOf()) ?: return emptyList()
-        (json["results"] as? JsonArray ?: JsonArray(emptyList()))
+        val ruta = "/tv/$idSerie/alternative_titles"
+        val clave = TmdbCache.claveAlternativos(idSerie, idiomaPrincipal)
+        val principal = obtenerJson(clave, ruta, emptyMap(), TmdbCache.TTL_DETALLE_MS)
+        val lista = leerAlternativos(principal)
+        if (lista.isNotEmpty()) return@runCatching lista
+        val respaldo = obtenerJson(
+            TmdbCache.claveAlternativos(idSerie, idiomaRespaldo),
+            ruta,
+            emptyMap(),
+            TmdbCache.TTL_DETALLE_MS,
+            idiomaRespaldo,
+        )
+        leerAlternativos(respaldo)
+    }.getOrDefault(emptyList())
+
+    private fun leerAlternativos(json: JsonObject?): List<String> =
+        (json?.get("results") as? JsonArray ?: JsonArray(emptyList()))
             .mapNotNull { it as? JsonObject }
             .mapNotNull { it.campo("title")?.trim()?.takeIf { t -> t.isNotEmpty() } }
             .distinct()
-    }.getOrDefault(emptyList())
 
     /**
      * Temporada completa con sus episodios (nombre, sinopsis, captura, fecha y nota).
@@ -165,28 +331,55 @@ public class TmdbClient(
      * cual y la ficha decide.
      */
     public suspend fun temporada(idSerie: Int, numero: Int): TmdbSeason? = runCatching {
-        val json = get("/tv/$idSerie/season/$numero", mutableMapOf()) ?: return null
-        val episodios = (json["episodes"] as? JsonArray ?: JsonArray(emptyList()))
+        val ruta = "/tv/$idSerie/season/$numero"
+        val (json, respaldo) = conRespaldo(
+            clavePrincipal = TmdbCache.claveTemporada(idSerie, numero, idiomaPrincipal),
+            claveRespaldo = TmdbCache.claveTemporada(idSerie, numero, idiomaRespaldo),
+            ruta = ruta,
+            params = emptyMap(),
+            ttlMs = TmdbCache.TTL_TEMPORADA_MS,
+            falta = ::faltaTemporada,
+        ) ?: return null
+        val episodiosRespaldo = (respaldo?.get("episodes") as? JsonArray ?: JsonArray(emptyList()))
+            .mapNotNull { it as? JsonObject }
+            .mapNotNull { ep -> ep.entero("episode_number")?.let { it to ep } }
+            .toMap()
+        val episodios = (json.get("episodes") as? JsonArray ?: JsonArray(emptyList()))
             .mapNotNull { it as? JsonObject }
             .mapNotNull { ep ->
                 val num = ep.entero("episode_number") ?: return@mapNotNull null
+                val alt = episodiosRespaldo[num]
                 TmdbEpisode(
                     numero = num,
-                    titulo = ep.campo("name"),
-                    sinopsis = ep.campo("overview"),
-                    imagenUrl = imagen(ep.campo("still_path"), "w300"),
-                    fecha = ep.campo("air_date"),
-                    evaluacion = ep.doble("vote_average"),
+                    titulo = ep.campo("name") ?: alt?.campo("name"),
+                    sinopsis = ep.campo("overview") ?: alt?.campo("overview"),
+                    imagenUrl = imagen(ep.campo("still_path"), "w300")
+                        ?: imagen(alt?.campo("still_path"), "w300"),
+                    fecha = ep.campo("air_date") ?: alt?.campo("air_date"),
+                    evaluacion = ep.doble("vote_average") ?: alt?.doble("vote_average"),
                 )
             }
         TmdbSeason(
             numero = numero,
-            titulo = json.campo("name"),
-            sinopsis = json.campo("overview"),
-            posterUrl = imagen(json.campo("poster_path"), "w500"),
+            titulo = json.campo("name") ?: respaldo?.campo("name"),
+            sinopsis = json.campo("overview") ?: respaldo?.campo("overview"),
+            posterUrl = imagen(json.campo("poster_path"), "w500")
+                ?: imagen(respaldo?.campo("poster_path"), "w500"),
             episodios = episodios,
         )
     }.getOrNull()
+
+    private fun faltaTexto(json: JsonObject, vararg campos: String): Boolean =
+        campos.any { json.campo(it).isNullOrBlank() }
+
+    private fun faltaTemporada(json: JsonObject): Boolean {
+        val episodios = json["episodes"] as? JsonArray ?: return true
+        if (episodios.isEmpty()) return true
+        return episodios.any { item ->
+            val ep = item as? JsonObject ?: return@any true
+            ep.campo("name").isNullOrBlank() || ep.campo("overview").isNullOrBlank()
+        }
+    }
 
     // ------------------------------------------------------------ utilidades JSON
 

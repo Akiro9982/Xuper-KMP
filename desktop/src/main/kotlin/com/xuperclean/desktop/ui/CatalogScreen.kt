@@ -25,6 +25,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.xuperclean.core.CatalogKind
 import com.xuperclean.core.fixDisplayText
 import com.xuperclean.core.model.VodAsset
 import com.xuperclean.core.ui.UiState
@@ -37,19 +38,6 @@ import com.xuperclean.desktop.data.XuperRepository
 import com.xuperclean.desktop.ui.common.ErrorState
 import com.xuperclean.desktop.ui.common.LoadingState
 import com.xuperclean.desktop.ui.common.rememberAsync
-
-/** Secciones de catálogo: filtros reales sobre el pool del home (type/tags del portal). */
-enum class CatalogKind(val title: String, val matches: (VodAsset) -> Boolean) {
-    Pelicula("Películas", { it.type == "1" || it.programType.equals("movie", ignoreCase = true) }),
-    Series("Series", { it.isSeries }),
-    Kids("Kids", { it.hasAnyTag("family", "kids", "infantil", "cartoon") }),
-    Anime("Anime", { it.hasAnyTag("anime", "animation") }),
-}
-
-internal fun VodAsset.hasAnyTag(vararg wanted: String): Boolean {
-    val list = tags?.lowercase()?.split(',')?.map { it.trim() } ?: return false
-    return wanted.any { w -> list.any { it == w } }
-}
 
 @Composable
 fun CatalogScreen(kind: CatalogKind, onOpenAsset: (VodAsset) -> Unit) {

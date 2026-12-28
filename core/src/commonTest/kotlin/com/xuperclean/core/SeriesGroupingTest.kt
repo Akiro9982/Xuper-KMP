@@ -147,6 +147,34 @@ class SeriesGroupingTest {
     }
 
     @Test
+    fun `pendingSearchTerms descubre el alias desde la primera temporada`() {
+        // «Generación V» llega sin alias (p. ej. desde «Continuar viendo»); el portal
+        // solo devuelve la T1 con el título doblado, pero esa T1 declara el alias
+        // original «Gen V». Con él se buscan las demás temporadas.
+        val ficha = serie("Generación V", "gv", alias = null)
+        val t1 = serie("Generación V T1", "t1", alias = "Gen V S1")
+        val t2 = serie("Gen V T2", "t2", alias = "Gen V S2")
+
+        val inicial = SeriesGrouping.pendingSearchTerms(ficha)
+        assertEquals(listOf("Generación V"), inicial)
+
+        val descubiertos = SeriesGrouping.pendingSearchTerms(ficha, listOf(t1), inicial.toSet())
+        assertEquals(listOf("Gen V"), descubiertos)
+
+        val buscados = inicial.toSet() + descubiertos
+        assertTrue(SeriesGrouping.pendingSearchTerms(ficha, listOf(t1, t2), buscados).isEmpty())
+        assertEquals(listOf(1, 2), SeriesGrouping.seasonsOf(listOf(t1, t2), ficha).map { it.number })
+    }
+
+    @Test
+    fun `pendingSearchTerms no mezcla series distintas`() {
+        val ficha = serie("Generación V", "gv", alias = null)
+        val otra = serie("Otra serie T1", "otra", alias = "Other Show S1")
+        val terminos = SeriesGrouping.pendingSearchTerms(ficha, listOf(otra), setOf("Generación V"))
+        assertTrue(terminos.isEmpty())
+    }
+
+    @Test
     fun `seasonsOf encuentra la serie por su titulo alterno`() {
         val actual = serie("Historias corrientes T3", "b3", alias = "Regular Show Season3")
         val temporadas = SeriesGrouping.seasonsOf(

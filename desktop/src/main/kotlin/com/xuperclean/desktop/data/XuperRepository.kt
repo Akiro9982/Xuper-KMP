@@ -38,18 +38,20 @@ private object DesktopPortalStore : PortalStore {
  * o los `-PtmdbApiKey/-PtmdbAccessToken` del workflow de release. Viajan dentro
  * del app-image/MSI: la app funciona sin configurar nada.
  */
-private val tmdbDelBuild: Triple<String, String, String> by lazy {
+internal fun leerTmdbDelBuild(entrada: java.io.InputStream?): Triple<String, String, String> =
     runCatching {
-        object {}.javaClass.classLoader
-            ?.getResourceAsStream("tmdb_credentials.properties")?.use { entrada ->
-                val props = java.util.Properties().apply { load(entrada) }
-                Triple(
-                    props.getProperty("tmdb.apiKey").orEmpty(),
-                    props.getProperty("tmdb.accessToken").orEmpty(),
-                    props.getProperty("tmdb.language").orEmpty().ifBlank { "es-MX" },
-                )
-            } ?: Triple("", "", "es-MX")
+        entrada?.use { stream ->
+            val props = java.util.Properties().apply { load(stream) }
+            Triple(
+                props.getProperty("tmdb.apiKey").orEmpty(),
+                props.getProperty("tmdb.accessToken").orEmpty(),
+                props.getProperty("tmdb.language").orEmpty().ifBlank { "es-MX" },
+            )
+        } ?: Triple("", "", "es-MX")
     }.getOrDefault(Triple("", "", "es-MX"))
+
+private val tmdbDelBuild: Triple<String, String, String> by lazy {
+    leerTmdbDelBuild(object {}.javaClass.classLoader?.getResourceAsStream("tmdb_credentials.properties"))
 }
 
 /**
@@ -64,6 +66,11 @@ object XuperRepository {
         store = DesktopPortalStore,
         tmdbApiKeyBuild = tmdbDelBuild.first,
         tmdbAccessTokenBuild = tmdbDelBuild.second,
+        tmdbLanguageBuild = tmdbDelBuild.third,
+        tmdbCacheFile = java.io.File(
+            java.io.File(System.getProperty("user.home"), ".xuper"),
+            "tmdb-cache.json",
+        ),
     ).apply {
         // La config (perfil remoto) puede sobrescribir las del build al cargarse; el
         // enricher lazily se reconstruye cuando eso ocurra.
@@ -115,6 +122,9 @@ object XuperRepository {
     /** Copia fresca del enriquecimiento TMDB, sin peticiÃ³n. */
     fun enrichCachedPeek(asset: VodAsset) = impl.enrichCachedPeek(asset)
 
+    /** Estado visible de TMDB: activo o «TMDB desactivado». */
+    fun tmdbStatus(): com.xuperclean.core.tmdb.TmdbStatus = impl.tmdbStatus()
+
     suspend fun playTicket(asset: VodAsset, episode: EpisodeInfo? = null): PlayTicket =
         impl.playTicket(asset, episode)
 
@@ -128,6 +138,14 @@ object XuperRepository {
 
     suspend fun search(value: String, pageNum: Int = 1, pageSize: Int = 20): SearchData =
         impl.search(value, pageNum, pageSize)
+
+    /** Búsqueda unificada: paginación, agrupación de series y relleno TMDB. */
+    suspend fun searchPage(
+        query: String,
+        pageSize: Int = 50,
+        enrichTmdb: Boolean = true,
+    ): com.xuperclean.core.presentation.SearchPage =
+        impl.searchPage(query, pageSize = pageSize, enrichTmdb = enrichTmdb)
 
     suspend fun related(contentId: String): SearchData = impl.related(contentId)
 

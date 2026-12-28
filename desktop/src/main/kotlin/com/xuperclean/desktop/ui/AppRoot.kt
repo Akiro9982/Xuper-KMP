@@ -26,6 +26,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Animation
 import androidx.compose.material.icons.outlined.ChildFriendly
+import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.LiveTv
 import androidx.compose.material.icons.outlined.Movie
@@ -54,6 +55,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
+import com.xuperclean.core.CatalogKind
 import com.xuperclean.core.WatchProgress
 import com.xuperclean.core.model.EpisodeInfo
 import com.xuperclean.core.model.VodAsset
@@ -96,6 +98,7 @@ private fun iconOf(tab: XuperTab) = when (tab) {
     XuperTab.Live -> Icons.Outlined.LiveTv
     XuperTab.Peliculas -> Icons.Outlined.Movie
     XuperTab.Series -> Icons.Outlined.SmartDisplay
+    XuperTab.Historial -> Icons.Outlined.History
     XuperTab.Kids -> Icons.Outlined.ChildFriendly
     XuperTab.Anime -> Icons.Outlined.Animation
     XuperTab.Buscar -> Icons.Outlined.Search
@@ -166,8 +169,21 @@ fun AppRoot(
                             XuperTab.Live -> LiveScreen(onOpenChannel = { p -> stack.add(Overlay.Player(p)) })
                             XuperTab.Inicio -> DestacadosScreen(
                                 onOpenAsset = { a -> stack.add(Overlay.Detail(a)) },
-                                onResume = { p -> stack.add(Overlay.Detail(p.toVodAsset())) },
+                                onPlay = { p ->
+                                    registrarJugada(p)
+                                    stack.add(Overlay.Player(p))
+                                },
+                                onAbrirHistorial = {
+                                    tab = XuperTab.Historial.name
+                                    stack.clear()
+                                },
                                 alIrAVivo = { tab = XuperTab.Live.name },
+                            )
+                            XuperTab.Historial -> HistoryScreen(
+                                onPlay = { p ->
+                                    registrarJugada(p)
+                                    stack.add(Overlay.Player(p))
+                                },
                             )
                             XuperTab.Peliculas -> CatalogScreen(CatalogKind.Pelicula, onOpenAsset = { a -> stack.add(Overlay.Detail(a)) })
                             XuperTab.Series -> CatalogScreen(CatalogKind.Series, onOpenAsset = { a -> stack.add(Overlay.Detail(a)) })

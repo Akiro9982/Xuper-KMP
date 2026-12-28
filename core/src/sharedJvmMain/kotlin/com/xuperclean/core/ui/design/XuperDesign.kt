@@ -208,6 +208,7 @@ public enum class XuperTab(public val label: String) {
     Live("TV en vivo"),
     Peliculas("Películas"),
     Series("Series"),
+    Historial("Historial"),
     Kids("Kids"),
     Anime("Anime"),
     Buscar("Buscar"),

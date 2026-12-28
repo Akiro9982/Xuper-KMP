@@ -73,7 +73,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import com.xuperclean.core.SubtitleTrack
+import com.xuperclean.core.model.EpisodeInfo
 import com.xuperclean.core.model.VodAsset
+import com.xuperclean.core.history.EpisodeIdentity
+import com.xuperclean.core.history.HistoryPlayback
+import com.xuperclean.core.history.HistoryRuntime
 import com.xuperclean.core.ui.textoErrorAmable
 import com.xuperclean.core.ui.design.XuperColors
 import com.xuperclean.core.ui.design.XuperShapes
@@ -108,6 +112,8 @@ sealed interface PlayerPayload {    val title: String
         val temporada: Int? = null,
         /** Título original de la serie: una sola tarjeta en «Continuar viendo». */
         val serieKey: String? = null,
+        /** El siguiente episodio ofrecido al terminar empieza siempre en 0:00. */
+        val startFromZero: Boolean = false,
 ) : PlayerPayload {
         override val title: String
             get() = buildString {
@@ -180,6 +186,9 @@ fun PlayerScreen(
         mutableStateOf<com.xuperclean.core.model.EpisodeInfo?>(null)
     }
     var ultimoGuardado by remember(payload) { mutableStateOf(0.0) }
+    var finGestionado by remember(payload) { mutableStateOf(false) }
+    var siguientePendiente by remember(payload) { mutableStateOf<PlayerPayload.Episode?>(null) }
+    var cuentaAtras by remember(payload) { mutableIntStateOf(0) }
 
     // Saltar de episodio dentro del reproductor: índice plano de TODA la serie,
     // construido de forma perezosa la primera vez que se pulsa anterior/siguiente y
@@ -198,81 +207,86 @@ fun PlayerScreen(
     }
     val alcanceEpisodios = rememberCoroutineScope()
 
-    fun saltarEpisodio(delta: Int) {
-        if (!esEpisodio) return
+    suspend fun resolverCapitulo(delta: Int, desdeCero: Boolean): PlayerPayload.Episode? {
+        if (!esEpisodio) return null
         val capituloActual = payload as? PlayerPayload.Episode
         val ep = episodioActual ?: capituloActual?.episode
+        val base = when (val k = payload) {
+            is PlayerPayload.Episode -> k.asset
+            is PlayerPayload.Vod -> k.asset
+            is PlayerPayload.Live -> null
+        } ?: return null
+        val lista = indiceSerie
+            ?: XuperRepository.episodiosSerie(base).also { indiceSerie = it }
+        val temporadaRef = capituloActual?.temporada
+            ?: com.xuperclean.core.SeriesGrouping.seasonNumber(base.name)
+        val idx = com.xuperclean.core.indiceEpisodio(
+            lista, ep?.contentId, temporadaRef, ep?.seriesNumber,
+        )
+        if (idx < 0) return null
+        val destino = lista.getOrNull(idx + delta) ?: return null
+        return PlayerPayload.Episode(
+            asset = destino.season,
+            episode = destino.episode,
+            tituloSerie = capituloActual?.tituloSerie ?: payload.title,
+            temporada = destino.temporada,
+            serieKey = capituloActual?.serieKey ?: claveSerie,
+            startFromZero = desdeCero,
+        )
+    }
+
+    fun saltarEpisodio(delta: Int) {
+        if (!esEpisodio) return
         alcanceEpisodios.launch {
-            val base = when (val k = payload) {
-                is PlayerPayload.Episode -> k.asset
-                is PlayerPayload.Vod -> k.asset
-                is PlayerPayload.Live -> null
-            } ?: return@launch
-            val lista = indiceSerie
-                ?: XuperRepository.episodiosSerie(base).also { indiceSerie = it }
-            val temporadaRef = capituloActual?.temporada
-                ?: com.xuperclean.core.SeriesGrouping.seasonNumber(base.name)
-            val idx = com.xuperclean.core.indiceEpisodio(
-                lista, ep?.contentId, temporadaRef, ep?.seriesNumber,
-            )
-            if (idx < 0) return@launch
-            val destino = lista.getOrNull(idx + delta) ?: return@launch
-            onCambiarEpisodio(
-                PlayerPayload.Episode(
-                    asset = destino.season,
-                    episode = destino.episode,
-                    tituloSerie = capituloActual?.tituloSerie ?: payload.title,
-                    temporada = destino.temporada,
-                    serieKey = capituloActual?.serieKey ?: claveSerie,
-                ),
-            )
+            resolverCapitulo(delta, desdeCero = false)?.let(onCambiarEpisodio)
         }
     }
 
-    /** Guarda el avance local (solo VOD, nunca live). */
-    fun guardarProgreso(posMs: Long, durMs: Long) {
-        if (isLive || durMs <= 0) return
+    fun identidadHistorial(asset: VodAsset, ep: EpisodeInfo?): EpisodeIdentity {
+        val capitulo = payload as? PlayerPayload.Episode
+        return HistoryPlayback.identity(
+            isSeries = asset.isSeries,
+            title = capitulo?.tituloSerie ?: asset.name,
+            originalTitle = capitulo?.serieKey ?: asset.alias,
+            assetId = asset.contentId,
+            posterUrls = asset.posterList.mapNotNull { it.fileUrl },
+            seasonNumber = if (asset.isSeries) {
+                capitulo?.temporada ?: com.xuperclean.core.SeriesGrouping.seasonNumber(asset.name)
+            } else {
+                null
+            },
+            episodeNumber = ep?.seriesNumber,
+            episodeId = ep?.contentId,
+            episodeTitle = ep?.name,
+        )
+    }
+
+    fun posicionGuardada(asset: VodAsset, ep: EpisodeInfo?): Long =
+        HistoryRuntime.repositoryOrNull()?.resumePositionMs(identidadHistorial(asset, ep)) ?: 0L
+
+    /** Guarda el avance local en el historial nuevo (solo VOD, nunca live). */
+    fun guardarProgreso(posMs: Long, durMs: Long, reachedEnd: Boolean = false) {
+        if (isLive) return
+        if (!reachedEnd && durMs <= 0) return
         val asset = when (val k = payload) {
             is PlayerPayload.Vod -> k.asset
             is PlayerPayload.Episode -> k.asset
             is PlayerPayload.Live -> return
-        }
-        val ep = episodioActual
-        val capitulo = payload as? PlayerPayload.Episode
-        val p = com.xuperclean.core.WatchProgress(
-            contentId = ep?.contentId ?: asset.contentId,
-            assetId = asset.contentId,
-            name = capitulo?.tituloSerie ?: asset.name,
-            type = if (asset.isSeries) "0" else "1",
-            isSeries = asset.isSeries,
-            posterUrl = asset.posterList.firstOrNull()?.fileUrl,
-            posterCandidatas = asset.posterList.filter { it.fileUrl != null }.take(8),
-            episodeId = ep?.contentId,
-            episodeNumber = ep?.seriesNumber,
-            episodeName = ep?.name,
-            seasonNumber = when {
-                !asset.isSeries -> null
-                // La ficha ya sabe en qué temporada está: no se adivina por el nombre
-                // del asset, que en la copia original puede no llevarla.
-                capitulo?.temporada != null -> capitulo.temporada
-                else -> com.xuperclean.core.SeriesGrouping.seasonNumber(asset.name)
-            },
-            aliasKey = capitulo?.serieKey
-                ?: asset.alias?.takeIf { it.isNotBlank() }
-                    ?.let { com.xuperclean.core.SeriesGrouping.baseName(it) },
-            positionMs = posMs,
-            durationMs = durMs,
-            updatedAt = System.currentTimeMillis(),
+        } ?: return
+        val ep = episodioActual ?: (payload as? PlayerPayload.Episode)?.episode
+        val repo = HistoryRuntime.repositoryOrNull() ?: return
+        repo.recordProgress(
+            identity = identidadHistorial(asset, ep),
+            positionMs = posMs.coerceAtLeast(0L),
+            durationMs = durMs.coerceAtLeast(0L),
+            reachedEnd = reachedEnd,
+            sourceHost = streamUrl,
         )
-        if (com.xuperclean.core.WatchProgress.isResumable(posMs, durMs)) {
-            com.xuperclean.desktop.data.DesktopWatchStore.save(p)
-        } else if (posMs.toDouble() / durMs >= 0.95) {
-            com.xuperclean.desktop.data.DesktopWatchStore.save(p)
-        }
     }
 
     var posicion by remember(payload) { mutableStateOf(0.0) }
     var duracion by remember(payload) { mutableStateOf(0.0) }
+    var ultimaPosicionValida by remember(payload) { mutableStateOf(0.0) }
     // Segundo del stream hasta donde hay datos descargados (franja gris del búfer).
     var bufferedSegundos by remember(payload) { mutableStateOf(0.0) }
     var pausado by remember(payload) { mutableStateOf(false) }
@@ -353,6 +367,69 @@ fun PlayerScreen(
         onClose()
     }
 
+    fun cancelarSiguiente() {
+        siguientePendiente = null
+        cuentaAtras = 0
+    }
+
+    fun iniciarSiguiente() {
+        val siguiente = siguientePendiente ?: return
+        siguientePendiente = null
+        cuentaAtras = 0
+        onCambiarEpisodio(siguiente)
+    }
+
+    /** Fin de episodio: guarda como visto, resuelve el siguiente y lanza la cuenta atrás. */
+    fun gestionarFin() {
+        if (isLive || finGestionado) return
+        finGestionado = true
+        val posFinal = if (duracion > 0.0) duracion else posicion
+        guardarProgreso((posFinal * 1000).toLong(), (duracion * 1000).toLong(), reachedEnd = true)
+        if (!esEpisodio) {
+            cerrar()
+            return
+        }
+        alcanceEpisodios.launch {
+            val resultado = runCatching { resolverCapitulo(1, desdeCero = true) }
+            if (resultado.exceptionOrNull() is kotlinx.coroutines.CancellationException) return@launch
+            if (resultado.isFailure) {
+                cerrar()
+                return@launch
+            }
+            val siguiente = resultado.getOrNull()
+            val asset = when (val k = payload) {
+                is PlayerPayload.Episode -> k.asset
+                is PlayerPayload.Vod -> k.asset
+                is PlayerPayload.Live -> null
+            }
+            val epActual = episodioActual ?: (payload as? PlayerPayload.Episode)?.episode
+            val repo = HistoryRuntime.repositoryOrNull()
+            if (asset != null && repo != null) {
+                val ident = identidadHistorial(asset, epActual)
+                if (siguiente == null) {
+                    repo.setUpNext(ident, null)
+                } else {
+                    repo.setUpNext(
+                        ident,
+                        HistoryPlayback.nextEpisode(
+                            seasonNumber = siguiente.temporada,
+                            episodeNumber = siguiente.episode.seriesNumber,
+                            episodeId = siguiente.episode.contentId,
+                            episodeTitle = siguiente.episode.name,
+                            assetId = siguiente.asset.contentId,
+                        ),
+                    )
+                }
+            }
+            if (siguiente != null) {
+                siguientePendiente = siguiente
+                cuentaAtras = 10
+            } else {
+                cerrar()
+            }
+        }
+    }
+
     LaunchedEffect(payload, intentoResolucion) {
         try {
             when (val kind = payload) {
@@ -369,20 +446,60 @@ fun PlayerScreen(
                 }
                 is PlayerPayload.Vod -> {
                     // Una serie nunca se reproduce por el path de película (#2).
-                    val saved = com.xuperclean.desktop.data.DesktopWatchStore.find(kind.asset.contentId)
                     val ticket = if (kind.asset.isSeries) {
                         val full = XuperRepository.itemData(kind.asset.contentId, "0")
-                        // Reanudar el capítulo guardado si sigue existiendo (#8).
-                        val primero = saved?.episodeId
-                            ?.let { id -> full.simpleProgramList.firstOrNull { it.contentId == id } }
+                        val repo = HistoryRuntime.repositoryOrNull()
+                        val titulo = repo?.findTitle(identidadHistorial(kind.asset, null))
+                        val enCurso = if (repo != null && titulo != null) {
+                            repo.lastInProgress(titulo.id)
+                        } else {
+                            null
+                        }
+                        val siguiente = titulo?.upNext
+                        fun buscarEpisodio(season: Int?, numero: Int?, id: String?): EpisodeInfo? {
+                            if (!id.isNullOrBlank()) {
+                                full.simpleProgramList.firstOrNull { it.contentId == id }?.let { return it }
+                            }
+                            if (numero != null && numero > 0) {
+                                val temporadaActual =
+                                    com.xuperclean.core.SeriesGrouping.seasonNumber(kind.asset.name)
+                                if (season == null || temporadaActual == null || season == temporadaActual) {
+                                    full.simpleProgramList.firstOrNull { it.seriesNumber == numero }
+                                        ?.let { return it }
+                                }
+                            }
+                            return null
+                        }
+                        val porEnCurso = enCurso?.let {
+                            buscarEpisodio(it.seasonNumber, it.episodeNumber, it.episodeIds.firstOrNull())
+                        }
+                        val porSiguiente = if (porEnCurso == null) {
+                            siguiente?.let {
+                                buscarEpisodio(it.seasonNumber, it.episodeNumber, it.episodeId)
+                            }
+                        } else {
+                            null
+                        }
+                        val primero = porEnCurso ?: porSiguiente
                             ?: full.simpleProgramList.firstOrNull()
                             ?: error("La serie no tiene episodios")
                         episodioActual = primero
+                        reanudarEn = maxOf(
+                            reanudarEn,
+                            when {
+                                porEnCurso != null -> posicionGuardada(kind.asset, primero) / 1000.0
+                                porSiguiente != null -> 0.0
+                                else -> posicionGuardada(kind.asset, primero) / 1000.0
+                            },
+                        )
                         XuperRepository.playTicket(kind.asset, primero)
                     } else {
+                        reanudarEn = maxOf(
+                            reanudarEn,
+                            posicionGuardada(kind.asset, null) / 1000.0,
+                        )
                         XuperRepository.playTicket(kind.asset)
                     }
-                    if (saved != null) reanudarEn = saved.positionMs / 1000.0
                     val opciones = XuperRepository.vodStreams(ticket, payload.title)
                     val primera = opciones.firstOrNull()
                     if (primera == null) errorMsg = "Contenido no disponible"
@@ -400,9 +517,11 @@ fun PlayerScreen(
                 }
                 is PlayerPayload.Episode -> {
                     episodioActual = kind.episode
-                    val saved = com.xuperclean.desktop.data.DesktopWatchStore
-                        .findEpisode(kind.episode.contentId)
-                    if (saved != null) reanudarEn = saved.positionMs / 1000.0
+                    reanudarEn = maxOf(
+                        reanudarEn,
+                        if (kind.startFromZero) 0.0
+                        else posicionGuardada(kind.asset, kind.episode) / 1000.0,
+                    )
                     val ticket = XuperRepository.playTicket(kind.asset, kind.episode)
                     val opciones = XuperRepository.vodStreams(ticket, payload.title)
                     val primera = opciones.firstOrNull()
@@ -477,7 +596,7 @@ fun PlayerScreen(
     /** Cambia de variante conservando la posición (#7). */
     fun aplicarFuente(indice: Int) {
         val fuente = fuentes.getOrNull(indice) ?: return
-        reanudarEn = posicion
+        reanudarEn = maxOf(posicion, ultimaPosicionValida)
         mpv?.stop()
         mpv = null
         terminado = false
@@ -504,7 +623,7 @@ fun PlayerScreen(
         terminado = false
         resolviendo = true
         pistasMpv = emptyList()
-        if (!isLive && posicion > 0.0) reanudarEn = posicion
+        if (!isLive) reanudarEn = maxOf(reanudarEn, posicion, ultimaPosicionValida)
         if (siguiente != null) {
             alternativas = alternativas.drop(1)
             val indice = fuentes.indexOfFirst { it.url == siguiente.first }
@@ -519,9 +638,22 @@ fun PlayerScreen(
 
     DisposableEffect(payload) {
         onDispose {
-            guardarProgreso((posicion * 1000).toLong(), (duracion * 1000).toLong())
+            val pos = maxOf(posicion, ultimaPosicionValida)
+            guardarProgreso((pos * 1000).toLong(), (duracion * 1000).toLong())
             mpv?.stop()
         }
+    }
+
+    // Cuenta atrás de 10 s para pasar al siguiente episodio; «Cancelar» la detiene.
+    LaunchedEffect(siguientePendiente) {
+        if (siguientePendiente == null) return@LaunchedEffect
+        while (cuentaAtras > 0) {
+            delay(1000L)
+            cuentaAtras -= 1
+        }
+        val siguiente = siguientePendiente ?: return@LaunchedEffect
+        siguientePendiente = null
+        onCambiarEpisodio(siguiente)
     }
 
     // arrancar mpv cuando haya URL + HWND + binario
@@ -546,13 +678,22 @@ fun PlayerScreen(
         player.onProgress = { pos, dur ->
             if (!arrastrando) posicion = pos
             if (dur > 0) duracion = dur
-            // Autoguardado cada 15 s para no perder el avance si se cierra de golpe.
-            if (!isLive && dur > 0 && kotlin.math.abs(pos - ultimoGuardado) >= 15.0) {
+            if (pos > 0.0 && dur > 0.0) ultimaPosicionValida = pos
+            // Autoguardado cada 5 s para no perder el avance si se cierra de golpe.
+            if (!isLive && dur > 0 && kotlin.math.abs(pos - ultimoGuardado) >= 5.0) {
                 ultimoGuardado = pos
                 guardarProgreso((pos * 1000).toLong(), (dur * 1000).toLong())
             }
         }
-        player.onPausedChange = { pausado = it }
+        player.onPausedChange = { estaPausado ->
+            pausado = estaPausado
+            if (estaPausado && !isLive && duracion > 0.0) {
+                guardarProgreso(
+                    (maxOf(posicion, ultimaPosicionValida) * 1000).toLong(),
+                    (duracion * 1000).toLong(),
+                )
+            }
+        }
         player.onBuffer = { fin -> bufferedSegundos = fin }
         // mpv publica las pistas al cargar: con el id real se elige la de latino aunque
         // las dos estén etiquetadas `spa`.
@@ -580,7 +721,7 @@ fun PlayerScreen(
             // Un fallo de CDN no debe reiniciar la película: se retoma donde iba (#1).
             // Si la nueva fuente murió antes de cargar (posición 0), se conserva el
             // punto de reanudación que ya teníamos.
-            if (!isLive && posicion > 0.0) reanudarEn = posicion
+            if (!isLive) reanudarEn = maxOf(reanudarEn, posicion, ultimaPosicionValida)
             // La fuente en reproducción puede no ser la elegida: reflejarlo en ajustes.
             val indice = fuentes.indexOfFirst { it.url == siguiente.first }
             if (indice >= 0) fuenteActual = indice
@@ -594,11 +735,15 @@ fun PlayerScreen(
 
         player.onEnd = {
             // En directo un EOF suele ser un corte del CDN: probar la siguiente fuente.
-            if (isLive && tryNext()) {
-                // reintentando
+            if (isLive) {
+                if (!tryNext()) {
+                    terminado = true
+                    cerrar()
+                }
             } else {
                 terminado = true
-                cerrar()
+                if (duracion > 0.0) posicion = duracion
+                gestionarFin()
             }
         }
         player.onError = {
@@ -815,6 +960,43 @@ fun PlayerScreen(
             }
         }
 
+        }
+
+        // Barra de «siguiente episodio» fuera del vídeo: mpv es un HWND nativo y
+        // Compose no puede dibujar encima.
+        siguientePendiente?.let { pendiente ->
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        "Siguiente episodio",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text(
+                        pendiente.title,
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        "Empieza en $cuentaAtras s",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                androidx.compose.material3.Button(onClick = { iniciarSiguiente() }) {
+                    Text("Ver ahora")
+                }
+                TextButton(onClick = { cancelarSiguiente() }) { Text("Cancelar") }
+            }
         }
 
         // --- vídeo (componente pesado: sin Compose encima)

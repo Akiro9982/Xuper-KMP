@@ -52,6 +52,7 @@ import com.xuperclean.core.ui.design.XuperSectionTitle
 import com.xuperclean.core.ui.design.XuperShapes
 import com.xuperclean.core.ui.design.xuperType
 import com.xuperclean.desktop.data.DesktopWatchStore
+import com.xuperclean.desktop.data.XuperRepository
 import com.xuperclean.desktop.update.AppUpdates
 import kotlinx.coroutines.launch
 import java.awt.Desktop
@@ -161,6 +162,17 @@ private fun PlaybackCard() {
         "Borra los pósters guardados; se volverán a descargar al navegar.",
         style = t.labelSmall,
         color = XuperColors.TextoSecundario,
+    )
+    val tmdb = XuperRepository.tmdbStatus()
+    Text("TMDB", style = t.titleSmall, color = XuperColors.Texto)
+    Text(
+        tmdb.label,
+        style = t.bodySmall,
+        color = if (tmdb == com.xuperclean.core.tmdb.TmdbStatus.ACTIVO) {
+            XuperColors.TextoSecundario
+        } else {
+            XuperColors.Error
+        },
     )
 }
 

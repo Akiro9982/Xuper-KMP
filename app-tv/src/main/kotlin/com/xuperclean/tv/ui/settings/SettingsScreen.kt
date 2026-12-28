@@ -51,6 +51,7 @@ import com.xuperclean.core.ui.design.XuperSectionTitle
 import com.xuperclean.core.ui.design.XuperShapes
 import com.xuperclean.core.ui.design.xuperType
 import com.xuperclean.tv.data.WatchStore
+import com.xuperclean.tv.data.XuperRepository
 import com.xuperclean.tv.ui.theme.tvCardColors
 import com.xuperclean.tv.ui.theme.tvChipColors
 import com.xuperclean.tv.ui.theme.tvFocusBorder
@@ -345,6 +346,17 @@ private fun PlaybackSection() {
         "Borra los pósters guardados; se volverán a descargar al navegar.",
         style = t.labelSmall,
         color = XuperColors.TextoSecundario,
+    )
+    val tmdb = XuperRepository.tmdbStatus()
+    Text("TMDB", style = t.titleSmall, color = XuperColors.Texto)
+    Text(
+        tmdb.label,
+        style = t.bodySmall,
+        color = if (tmdb == com.xuperclean.core.tmdb.TmdbStatus.ACTIVO) {
+            XuperColors.TextoSecundario
+        } else {
+            XuperColors.Error
+        },
     )
 }
 

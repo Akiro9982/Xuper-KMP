@@ -19,12 +19,15 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -37,8 +40,15 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Surface
-import com.xuperclean.core.WatchProgress
 import com.xuperclean.core.fixDisplayText
+import com.xuperclean.core.history.HistoryContinueView
+import com.xuperclean.core.history.HistoryData
+import com.xuperclean.core.history.HistoryKind
+import com.xuperclean.core.history.HistoryPlaybackResolver
+import com.xuperclean.core.history.HistoryPresentation
+import com.xuperclean.core.history.HistoryRuntime
+import com.xuperclean.core.history.HistoryTarget
+import com.xuperclean.core.history.HistoryTitle
 import com.xuperclean.core.model.NextColumnsData
 import com.xuperclean.core.model.VodAsset
 import com.xuperclean.core.model.heroDestacado
@@ -55,8 +65,10 @@ import com.xuperclean.core.ui.XuperBackdrop
 import com.xuperclean.core.ui.XuperDetailScrim
 import com.xuperclean.core.ui.XuperHeroScrim
 import com.xuperclean.core.ui.XuperHeroScrimLateral
-import com.xuperclean.tv.data.WatchStore
 import com.xuperclean.tv.data.XuperRepository
+import com.xuperclean.tv.ui.player.PlayerPayload
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 import com.xuperclean.tv.ui.common.ErrorState
 import com.xuperclean.tv.ui.common.LoadingState
 import com.xuperclean.tv.ui.common.PosterImage
@@ -66,7 +78,8 @@ import com.xuperclean.tv.ui.theme.tvFocusBorder
 @Composable
 fun DestacadosScreen(
     onOpenAsset: (VodAsset) -> Unit,
-    onResume: (WatchProgress) -> Unit = { onOpenAsset(it.toVodAsset()) },
+    onPlay: (PlayerPayload) -> Unit,
+    onAbrirHistorial: () -> Unit = {},
     alIrAVivo: () -> Unit = {},
 ) {
     var intento by remember { mutableIntStateOf(0) }
@@ -79,7 +92,7 @@ fun DestacadosScreen(
             accionSecundaria = "Ir a TV en vivo",
             onAccionSecundaria = alIrAVivo,
         )
-        is UiState.Ready -> HomeContent(state.value, onOpenAsset, onResume)
+        is UiState.Ready -> HomeContent(state.value, onOpenAsset, onPlay, onAbrirHistorial)
     }
 }
 
@@ -87,11 +100,47 @@ fun DestacadosScreen(
 private fun HomeContent(
     data: NextColumnsData,
     onOpenAsset: (VodAsset) -> Unit,
-    onResume: (WatchProgress) -> Unit,
+    onPlay: (PlayerPayload) -> Unit,
+    onAbrirHistorial: () -> Unit,
 ) {
     val filas = remember(data) { data.recommendList.filter { it.assetList.isNotEmpty() } }
     val hero = remember(data) { data.recommendList.asSequence().flatMap { it.assetList.asSequence() }.toList().heroDestacado() }
-    val continuar = remember { WatchStore.resumable() }
+    val repoHistorial = HistoryRuntime.repositoryOrNull()
+    val vacio = remember { MutableStateFlow(HistoryData()) }
+    val history by (repoHistorial?.state ?: vacio).collectAsState()
+    val continuar = remember(history) { HistoryPresentation.continueEntries(history) }
+    var errorHistorial by remember { mutableStateOf<String?>(null) }
+    var resolviendoHistorial by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    fun reanudar(title: HistoryTitle, target: HistoryTarget?) {
+        if (target == null || resolviendoHistorial) return
+        resolviendoHistorial = true
+        errorHistorial = null
+        scope.launch {
+            val resuelto = HistoryPlaybackResolver.resolve(title, target) { id, tipo ->
+                XuperRepository.itemData(id, tipo)
+            }
+            resolviendoHistorial = false
+            val ep = resuelto?.episode
+            if (resuelto == null || (title.kind == HistoryKind.SERIES && ep == null)) {
+                errorHistorial = HistoryPresentation.unavailableMessage(title.title)
+                return@launch
+            }
+            val payload = if (title.kind == HistoryKind.SERIES) {
+                PlayerPayload.Episode(
+                    asset = resuelto.asset,
+                    episode = ep!!,
+                    tituloSerie = resuelto.tituloSerie,
+                    temporada = resuelto.temporada,
+                    serieKey = resuelto.serieKey,
+                    startFromZero = resuelto.startsFromZero,
+                )
+            } else {
+                PlayerPayload.Vod(resuelto.asset)
+            }
+            onPlay(payload)
+        }
+    }
     val listState = rememberLazyListState()
     var focoGuardado by rememberSaveable { mutableStateOf<String?>(null) }
     var focoPendiente by remember { mutableStateOf(true) }
@@ -109,14 +158,49 @@ private fun HomeContent(
                 HeroCard(hero, onOpenAsset, focoGuardado, consumirFoco, alEnfocar)
             }
         }
-        if (continuar.isNotEmpty()) {
-            item(key = "continue", contentType = "continue-row") {
-                RowSection(title = "Continuar viendo") {
+        item(key = "continue", contentType = "continue-row") {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 32.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    XuperSectionTitle(
+                        title = HistoryPresentation.SECTION_CONTINUE,
+                        modifier = Modifier.weight(1f),
+                    )
+                    androidx.tv.material3.Button(onClick = onAbrirHistorial) {
+                        Text(HistoryPresentation.ACTION_VIEW_ALL)
+                    }
+                }
+                if (continuar.isEmpty()) {
+                    Text(
+                        HistoryPresentation.CONTINUE_EMPTY,
+                        style = xuperType().body,
+                        color = XuperColors.TextoSecundario,
+                        modifier = Modifier.padding(horizontal = 32.dp),
+                    )
+                } else {
                     LazyRow(contentPadding = PaddingValues(horizontal = 32.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                        items(continuar, key = { it.assetId }, contentType = { "continue-card" }) { item ->
-                            ContinueCard(item, onResume, focoGuardado, consumirFoco, alEnfocar)
+                        items(continuar, key = { it.title.id }, contentType = { "continue-card" }) { item ->
+                            ContinueCard(
+                                item = item,
+                                onResume = { reanudar(item.title, item.target) },
+                                resolviendo = resolviendoHistorial,
+                                focoGuardado = focoGuardado,
+                                consumirFoco = consumirFoco,
+                                alEnfocar = alEnfocar,
+                            )
                         }
                     }
+                }
+                val textoError = errorHistorial
+                if (!textoError.isNullOrBlank()) {
+                    Text(
+                        textoError,
+                        style = xuperType().bodySmall,
+                        color = XuperColors.Error,
+                        modifier = Modifier.padding(horizontal = 32.dp),
+                    )
                 }
             }
         }
@@ -210,37 +294,42 @@ private fun HeroCard(
 
 @Composable
 private fun ContinueCard(
-    item: WatchProgress,
-    onResume: (WatchProgress) -> Unit,
+    item: HistoryContinueView,
+    onResume: () -> Unit,
+    resolviendo: Boolean,
     focoGuardado: String?,
     consumirFoco: () -> Boolean,
     alEnfocar: (String) -> Unit,
 ) {
-    val asset = remember(item) { item.toVodAsset() }
     val foco = remember { FocusRequester() }
-    LaunchedEffect(Unit) { if (focoGuardado == item.assetId && consumirFoco()) runCatching { foco.requestFocus() } }
-    val subtitulo = listOfNotNull(item.episodeLabel, if (item.remainingMinutes > 0) "Restan ${item.remainingMinutes} min" else null).joinToString(" · ").ifBlank { null }
+    LaunchedEffect(Unit) { if (focoGuardado == item.title.id && consumirFoco()) runCatching { foco.requestFocus() } }
     val t = xuperType()
 
     Column(Modifier.width(300.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Surface(
-            onClick = { onResume(item) },
-            modifier = Modifier.fillMaxWidth().height(168.dp).focusRequester(foco).onFocusChanged { if (it.isFocused) alEnfocar(item.assetId) },
+            onClick = onResume,
+            modifier = Modifier.fillMaxWidth().height(168.dp).focusRequester(foco).onFocusChanged { if (it.isFocused) alEnfocar(item.title.id) },
             border = tvFocusBorder(),
         ) {
             Box {
-                PosterImage(asset = asset, modifier = Modifier.fillMaxSize(), showTitle = false, light = true)
+                PosterImage(asset = item.posterAsset, modifier = Modifier.fillMaxSize(), showTitle = false, light = true)
                 Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = 0.dp)) {
                     XuperProgressBar(
-                        progress = item.fraction.toFloat().coerceIn(0.02f, 1f),
+                        progress = item.progressFraction.coerceIn(0.02f, 1f),
                         alto = 4.dp,
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }
             }
         }
-        Text(asset.name.fixDisplayText(), style = t.titleSmall, color = XuperColors.Texto, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        if (subtitulo != null) Text(subtitulo.fixDisplayText(), style = t.meta, color = XuperColors.TextoSecundario, maxLines = 1)
+        Text(item.title.title.fixDisplayText(), style = t.titleSmall, color = XuperColors.Texto, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(item.subtitle.fixDisplayText(), style = t.meta, color = XuperColors.TextoSecundario, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        androidx.tv.material3.Button(
+            onClick = onResume,
+            enabled = item.target != null && !resolviendo,
+        ) {
+            Text(HistoryPresentation.ACTION_RESUME, style = t.label)
+        }
     }
 }
 

@@ -29,7 +29,7 @@ import com.xuperclean.core.ui.design.XuperColors
 import com.xuperclean.core.ui.design.XuperSkeletonKind
 import com.xuperclean.desktop.data.XuperRepository
 import com.xuperclean.desktop.ui.AppRoot
-import com.xuperclean.desktop.ui.CatalogKind
+import com.xuperclean.core.CatalogKind
 import com.xuperclean.desktop.ui.CatalogScreen
 import com.xuperclean.desktop.ui.LiveScreen
 import com.xuperclean.desktop.ui.SearchScreen
